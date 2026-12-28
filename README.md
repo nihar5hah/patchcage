@@ -23,7 +23,12 @@
 
 ---
 
-<!-- Launch video placeholder: drop selected rendered GIF/MP4 preview here once chosen. -->
+<p align="center">
+  <a href="https://github.com/nihar5hah/patchcage/releases/latest/download/patchcage-launch.mp4">
+    <img src="docs/media/teaser.gif" alt="PatchCage launch walkthrough (click to watch full 1080p video with sound)" width="760">
+  </a><br>
+  <sub>Click to watch the full launch walkthrough with sound (28s, 1080p).</sub>
+</p>
 
 <p align="center">
   <img src="docs/media/webui-chat-dark.png" alt="PatchCage chat-first Web UI with composer jailbreak and profile popover" width="49%">
