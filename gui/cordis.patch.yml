@@ -1,0 +1,23 @@
+# Keep the stock Harness browser server and flags. Install with:
+#   dsh plugin --profile web add <this-package>
+- insert:
+    - id: patchcage-browser
+      name: deepseek-harness-gui
+
+    # Agent tools share the same backend as the browser workspace.
+    - id: glimpse-gui-tools
+      name: deepseek-harness-gui/tools
+
+    - id: patchcage-workspace
+      name: deepseek-harness-gui/workspace
+
+    # Publish REA's actual discovered MCP catalog through the native bridge.
+    - id: patchcage-rea
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        transport: stdio
+        serverName: rea
+        command: !!js process.env.PATCHCAGE_REA_COMMAND || process.env.REA_COMMAND || 'rea'
+        args: [mcp]
+        cwd: !!js process.env.PATCHCAGE_ROOT || process.cwd()
+        failOnStartupError: false

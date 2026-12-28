@@ -123,7 +123,7 @@ export async function launchGui(): Promise<{
 		throw new Error("PATCHCAGE_GUI_PORT must be an integer from 0 to 65535");
 	}
 	const root = resolve(process.env.PATCHCAGE_ROOT ?? resolve(getPackageDir(), "../../.."));
-	const gui = resolve(process.env.PATCHCAGE_GUI_ROOT ?? resolve(root, "../deepseek-harness-gui"));
+	const gui = resolve(process.env.PATCHCAGE_GUI_ROOT ?? resolve(root, "gui"));
 	const { bin, profile } = resolveHarnessBin(root);
 	if (!existsSync(join(gui, "lib/client.js"))) {
 		throw new Error("PatchCage GUI is not built. Run scripts/setup_gui.sh, or set PATCHCAGE_GUI_ROOT.");

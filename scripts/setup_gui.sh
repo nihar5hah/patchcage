@@ -4,13 +4,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HARNESS="${PATCHCAGE_DSH_ROOT:-$(dirname "$ROOT")/deepseek-harness}"
-GUI="${PATCHCAGE_GUI_ROOT:-$(dirname "$ROOT")/deepseek-harness-gui}"
+GUI="${PATCHCAGE_GUI_ROOT:-$ROOT/gui}"
 
 for command in node pnpm; do
   command -v "$command" >/dev/null || { printf 'Missing command: %s\n' "$command" >&2; exit 1; }
 done
 [[ -f "$HARNESS/apps/cli/src/bin.ts" && -f "$GUI/cordis.patch.yml" ]] || {
-  printf 'Keep your customized deepseek-harness and deepseek-harness-gui checkouts beside PatchCage.\n' >&2
+  printf 'Keep your customized deepseek-harness checkout beside PatchCage (and gui/ inside this repo).\n' >&2
   exit 1
 }
 if [[ "$(uname -s)" == Darwin && -z "${SDKROOT:-}" && -d /Applications/Xcode.app/Contents/Developer ]]; then

@@ -1,0 +1,323 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+overrides:
+  '@deepseek-ai/cordis': link:../../deepseek-harness/vendor/cordis
+  '@deepseek-ai/dsh-cmdline': link:../../deepseek-harness/packages/boot/cmdline
+  '@deepseek-ai/dsh-tools': link:../../deepseek-harness/packages/core/tools
+  '@deepseek-ai/dsh-util-values': link:../../deepseek-harness/packages/util/values
+  '@deepseek-ai/dsh-agent': link:../../deepseek-harness/packages/core/agent
+  '@deepseek-ai/dsh-subprocess': link:../../deepseek-harness/packages/subprocess/subprocess
+  '@deepseek-ai/dsh-credentials': link:../../deepseek-harness/packages/credentials/credentials
+  '@deepseek-ai/dsh-llm': link:../../deepseek-harness/packages/llm/llm
+  '@deepseek-ai/dsh-settings': link:../../deepseek-harness/packages/settings/settings
+  '@deepseek-ai/dsh-system-prompt': link:../../deepseek-harness/packages/core/system-prompt
+  '@deepseek-ai/dsh-commands': link:../../deepseek-harness/packages/interaction/commands
+  '@deepseek-ai/dsh-mcp-client': link:../../deepseek-harness/packages/mcp/mcp-client
+  '@deepseek-ai/dsh-client-ui-primitives': link:../../deepseek-harness/packages/client/ui-primitives
+  '@deepseek-ai/dsh-client-ui-slots': link:../../deepseek-harness/packages/client/ui-slots
+  '@deepseek-ai/dsh-client-ui-layout': link:../../deepseek-harness/packages/client/ui-layout
+  '@deepseek-ai/dsh-client-ui-sidebar': link:../../deepseek-harness/packages/client/ui-sidebar
+  '@deepseek-ai/dsh-client-ui-session': link:../../deepseek-harness/packages/client/ui-session
+  '@deepseek-ai/dsh-client-ui-renderer': link:../../deepseek-harness/packages/client/ui-renderer
+  '@deepseek-ai/dsh-client-locale': link:../../deepseek-harness/packages/client/locale
+  '@deepseek-ai/dsh-api-remotes': link:../../deepseek-harness/packages/api/remotes
+  '@deepseek-ai/dsh-host-webserver': link:../../deepseek-harness/packages/host/webserver
+  '@deepseek-ai/dsh-client-connection': link:../../deepseek-harness/packages/client/connection
+  '@deepseek-ai/dsh-client-ui-workspace': link:../../deepseek-harness/packages/client/ui-workspace
+  '@deepseek-ai/dsh-session': link:../../deepseek-harness/packages/core/session
+  '@deepseek-ai/dsh-user-questions': link:../../deepseek-harness/packages/interaction/user-questions
+  '@deepseek-ai/dsh-jobs': link:../../deepseek-harness/packages/jobs/jobs
+  '@deepseek-ai/dsh-api-gateway': link:../../deepseek-harness/packages/api/gateway
+  '@deepseek-ai/dsh-api-session-controller': link:../../deepseek-harness/packages/api/session-controller
+  '@deepseek-ai/dsh-api-job-controller': link:../../deepseek-harness/packages/api/job-controller
+  '@deepseek-ai/dsh-api-workspace-controller': link:../../deepseek-harness/packages/api/workspace-controller
+  '@deepseek-ai/dsh-typert-registry': link:../../deepseek-harness/packages/typert/registry
+  '@deepseek-ai/dsh-typert-protocol': link:../../deepseek-harness/packages/typert/protocol
+  '@deepseek-ai/dsh-user-approval': link:../../deepseek-harness/packages/interaction/user-approval
+  '@deepseek-ai/dsh-session-projection': link:../../deepseek-harness/packages/session/session-projection
+  '@deepseek-ai/dsh-scope': link:../../deepseek-harness/packages/core/scope
+  '@deepseek-ai/dsh-session-persistence': link:../../deepseek-harness/packages/session/session-persistence
+  '@deepseek-ai/dsh-agent-loop': link:../../deepseek-harness/packages/core/agent-loop
+  '@deepseek-ai/dsh-session-persistence-jsonl': link:../../deepseek-harness/packages/session/session-persistence-jsonl
+  '@deepseek-ai/dsh-storage-domain': link:../../deepseek-harness/packages/storage/storage-domain
+  '@deepseek-ai/dsh-storage': link:../../deepseek-harness/packages/storage/storage
+  '@deepseek-ai/dsh-storage-json': link:../../deepseek-harness/packages/storage/storage-json
+  '@deepseek-ai/dsh-workspace': link:../../deepseek-harness/packages/workspace/workspace
+
+importers:
+
+  .:
+    dependencies:
+      '@deepseek-ai/cordis':
+        specifier: link:../../deepseek-harness/vendor/cordis
+        version: link:../../deepseek-harness/vendor/cordis
+      '@deepseek-ai/dsh-agent':
+        specifier: link:../../deepseek-harness/packages/core/agent
+        version: link:../../deepseek-harness/packages/core/agent
+      '@deepseek-ai/dsh-api-gateway':
+        specifier: link:../../deepseek-harness/packages/api/gateway
+        version: link:../../deepseek-harness/packages/api/gateway
+      '@deepseek-ai/dsh-api-job-controller':
+        specifier: link:../../deepseek-harness/packages/api/job-controller
+        version: link:../../deepseek-harness/packages/api/job-controller
+      '@deepseek-ai/dsh-api-remotes':
+        specifier: link:../../deepseek-harness/packages/api/remotes
+        version: link:../../deepseek-harness/packages/api/remotes
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: link:../../deepseek-harness/packages/api/session-controller
+        version: link:../../deepseek-harness/packages/api/session-controller
+      '@deepseek-ai/dsh-api-workspace-controller':
+        specifier: link:../../deepseek-harness/packages/api/workspace-controller
+        version: link:../../deepseek-harness/packages/api/workspace-controller
+      '@deepseek-ai/dsh-client-connection':
+        specifier: link:../../deepseek-harness/packages/client/connection
+        version: link:../../deepseek-harness/packages/client/connection
+      '@deepseek-ai/dsh-client-locale':
+        specifier: link:../../deepseek-harness/packages/client/locale
+        version: link:../../deepseek-harness/packages/client/locale
+      '@deepseek-ai/dsh-client-ui-layout':
+        specifier: link:../../deepseek-harness/packages/client/ui-layout
+        version: link:../../deepseek-harness/packages/client/ui-layout
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: link:../../deepseek-harness/packages/client/ui-primitives
+        version: link:../../deepseek-harness/packages/client/ui-primitives
+      '@deepseek-ai/dsh-client-ui-renderer':
+        specifier: link:../../deepseek-harness/packages/client/ui-renderer
+        version: link:../../deepseek-harness/packages/client/ui-renderer
+      '@deepseek-ai/dsh-client-ui-session':
+        specifier: link:../../deepseek-harness/packages/client/ui-session
+        version: link:../../deepseek-harness/packages/client/ui-session
+      '@deepseek-ai/dsh-client-ui-sidebar':
+        specifier: link:../../deepseek-harness/packages/client/ui-sidebar
+        version: link:../../deepseek-harness/packages/client/ui-sidebar
+      '@deepseek-ai/dsh-client-ui-slots':
+        specifier: link:../../deepseek-harness/packages/client/ui-slots
+        version: link:../../deepseek-harness/packages/client/ui-slots
+      '@deepseek-ai/dsh-client-ui-workspace':
+        specifier: link:../../deepseek-harness/packages/client/ui-workspace
+        version: link:../../deepseek-harness/packages/client/ui-workspace
+      '@deepseek-ai/dsh-cmdline':
+        specifier: link:../../deepseek-harness/packages/boot/cmdline
+        version: link:../../deepseek-harness/packages/boot/cmdline
+      '@deepseek-ai/dsh-commands':
+        specifier: link:../../deepseek-harness/packages/interaction/commands
+        version: link:../../deepseek-harness/packages/interaction/commands
+      '@deepseek-ai/dsh-credentials':
+        specifier: link:../../deepseek-harness/packages/credentials/credentials
+        version: link:../../deepseek-harness/packages/credentials/credentials
+      '@deepseek-ai/dsh-host-webserver':
+        specifier: link:../../deepseek-harness/packages/host/webserver
+        version: link:../../deepseek-harness/packages/host/webserver
+      '@deepseek-ai/dsh-jobs':
+        specifier: link:../../deepseek-harness/packages/jobs/jobs
+        version: link:../../deepseek-harness/packages/jobs/jobs
+      '@deepseek-ai/dsh-llm':
+        specifier: link:../../deepseek-harness/packages/llm/llm
+        version: link:../../deepseek-harness/packages/llm/llm
+      '@deepseek-ai/dsh-mcp-client':
+        specifier: link:../../deepseek-harness/packages/mcp/mcp-client
+        version: link:../../deepseek-harness/packages/mcp/mcp-client
+      '@deepseek-ai/dsh-scope':
+        specifier: link:../../deepseek-harness/packages/core/scope
+        version: link:../../deepseek-harness/packages/core/scope
+      '@deepseek-ai/dsh-session':
+        specifier: link:../../deepseek-harness/packages/core/session
+        version: link:../../deepseek-harness/packages/core/session
+      '@deepseek-ai/dsh-session-persistence':
+        specifier: link:../../deepseek-harness/packages/session/session-persistence
+        version: link:../../deepseek-harness/packages/session/session-persistence
+      '@deepseek-ai/dsh-session-projection':
+        specifier: link:../../deepseek-harness/packages/session/session-projection
+        version: link:../../deepseek-harness/packages/session/session-projection
+      '@deepseek-ai/dsh-settings':
+        specifier: link:../../deepseek-harness/packages/settings/settings
+        version: link:../../deepseek-harness/packages/settings/settings
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: link:../../deepseek-harness/packages/storage/storage-domain
+        version: link:../../deepseek-harness/packages/storage/storage-domain
+      '@deepseek-ai/dsh-subprocess':
+        specifier: link:../../deepseek-harness/packages/subprocess/subprocess
+        version: link:../../deepseek-harness/packages/subprocess/subprocess
+      '@deepseek-ai/dsh-system-prompt':
+        specifier: link:../../deepseek-harness/packages/core/system-prompt
+        version: link:../../deepseek-harness/packages/core/system-prompt
+      '@deepseek-ai/dsh-tools':
+        specifier: link:../../deepseek-harness/packages/core/tools
+        version: link:../../deepseek-harness/packages/core/tools
+      '@deepseek-ai/dsh-typert-protocol':
+        specifier: link:../../deepseek-harness/packages/typert/protocol
+        version: link:../../deepseek-harness/packages/typert/protocol
+      '@deepseek-ai/dsh-typert-registry':
+        specifier: link:../../deepseek-harness/packages/typert/registry
+        version: link:../../deepseek-harness/packages/typert/registry
+      '@deepseek-ai/dsh-user-approval':
+        specifier: link:../../deepseek-harness/packages/interaction/user-approval
+        version: link:../../deepseek-harness/packages/interaction/user-approval
+      '@deepseek-ai/dsh-user-questions':
+        specifier: link:../../deepseek-harness/packages/interaction/user-questions
+        version: link:../../deepseek-harness/packages/interaction/user-questions
+      '@deepseek-ai/dsh-util-values':
+        specifier: link:../../deepseek-harness/packages/util/values
+        version: link:../../deepseek-harness/packages/util/values
+      '@deepseek-ai/dsh-workspace':
+        specifier: link:../../deepseek-harness/packages/workspace/workspace
+        version: link:../../deepseek-harness/packages/workspace/workspace
+    devDependencies:
+      '@deepseek-ai/dsh-agent-loop':
+        specifier: link:../../deepseek-harness/packages/core/agent-loop
+        version: link:../../deepseek-harness/packages/core/agent-loop
+      '@deepseek-ai/dsh-session-persistence-jsonl':
+        specifier: link:../../deepseek-harness/packages/session/session-persistence-jsonl
+        version: link:../../deepseek-harness/packages/session/session-persistence-jsonl
+      '@deepseek-ai/dsh-storage':
+        specifier: link:../../deepseek-harness/packages/storage/storage
+        version: link:../../deepseek-harness/packages/storage/storage
+      '@deepseek-ai/dsh-storage-json':
+        specifier: link:../../deepseek-harness/packages/storage/storage-json
+        version: link:../../deepseek-harness/packages/storage/storage-json
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
+      '@types/react':
+        specifier: ^18.3.31
+        version: 18.3.31
+      '@types/react-dom':
+        specifier: ^18.3.7
+        version: 18.3.7(@types/react@18.3.31)
+      '@types/ws':
+        specifier: 8.18.1
+        version: 8.18.1
+      react:
+        specifier: ^18.2.0
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.2.0
+        version: 18.3.1(react@18.3.1)
+      typescript:
+        specifier: ^6.0.0
+        version: 6.0.3
+      ws:
+        specifier: 8.21.3
+        version: 8.21.3
+      zod:
+        specifier: 4.4.3
+        version: 4.4.3
+
+packages:
+
+  '@types/node@22.20.1':
+    resolution: {integrity: sha512-EANqOCF9QFyra+4pfxUcX9STKJpCLjMbObVzljIJomAWSnuSIEAvyzEU53GaajbXJEgdh0iEcPL+DGvpUd4k1Q==}
+
+  '@types/prop-types@15.7.15':
+    resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
+
+  '@types/react-dom@18.3.7':
+    resolution: {integrity: sha512-MEe3UeoENYVFXzoXEWsvcpg6ZvlrFNlOQ7EOsvhI3CfAXwzPfO8Qwuxd40nepsYKqyyVQnTdEfv68q91yLcKrQ==}
+    peerDependencies:
+      '@types/react': ^18.0.0
+
+  '@types/react@18.3.31':
+    resolution: {integrity: sha512-vfEqpXTvwT91yhmwdfouStN2hSKwTvyRs8qpLfADyrq/kxDw0hZM7Wk9Ug1FELj8hIby+S/+kQCSRFF32nv2Qw==}
+
+  '@types/ws@8.18.1':
+    resolution: {integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==}
+
+  csstype@3.2.3:
+    resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
+
+  js-tokens@4.0.0:
+    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  loose-envify@1.4.0:
+    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
+    hasBin: true
+
+  react-dom@18.3.1:
+    resolution: {integrity: sha512-5m4nQKp+rZRb09LNH59GM4BxTh9251/ylbKIbpe7TpGxfJ+9kv6BLkLBXIjjspbgbnIBNqlI23tRnTWT0snUIw==}
+    peerDependencies:
+      react: ^18.3.1
+
+  react@18.3.1:
+    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+    engines: {node: '>=0.10.0'}
+
+  scheduler@0.23.2:
+    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+
+  typescript@6.0.3:
+    resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
+
+  ws@8.21.3:
+    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
+  zod@4.4.3:
+    resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
+
+snapshots:
+
+  '@types/node@22.20.1':
+    dependencies:
+      undici-types: 6.21.0
+
+  '@types/prop-types@15.7.15': {}
+
+  '@types/react-dom@18.3.7(@types/react@18.3.31)':
+    dependencies:
+      '@types/react': 18.3.31
+
+  '@types/react@18.3.31':
+    dependencies:
+      '@types/prop-types': 15.7.15
+      csstype: 3.2.3
+
+  '@types/ws@8.18.1':
+    dependencies:
+      '@types/node': 22.20.1
+
+  csstype@3.2.3: {}
+
+  js-tokens@4.0.0: {}
+
+  loose-envify@1.4.0:
+    dependencies:
+      js-tokens: 4.0.0
+
+  react-dom@18.3.1(react@18.3.1):
+    dependencies:
+      loose-envify: 1.4.0
+      react: 18.3.1
+      scheduler: 0.23.2
+
+  react@18.3.1:
+    dependencies:
+      loose-envify: 1.4.0
+
+  scheduler@0.23.2:
+    dependencies:
+      loose-envify: 1.4.0
+
+  typescript@6.0.3: {}
+
+  undici-types@6.21.0: {}
+
+  ws@8.21.3: {}
+
+  zod@4.4.3: {}

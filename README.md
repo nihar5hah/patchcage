@@ -49,7 +49,7 @@ Most coding agents ask you to trust both the model and the repo before running a
 - **Host owns policy, verification, and export.** `propose_patch` is never exposed as a model-visible tool. Every patch arrives as a structured envelope action that passes host policy, apply, checks, and clean replay before digest-bound export.
 - **Zero-network, read-only sandbox.** The snapshot comes from `git archive HEAD`, so untracked files such as `.env` never enter the container. The workspace runs as uid 1000 with no network and a read-only root filesystem.
 - **Clean replay before any patch leaves.** Each verification stage runs in a fresh container with a read-only workspace. Check binaries, rules, and oracles live under `/opt/patchcage` and cannot be edited by the candidate code.
-- **One stack across five surfaces.** Run the full Pi `v1.12.0` CLI (`patchcage`), the chat-first Web UI (`deepseek-harness-gui`), the JSON-lines engine (`patchcage-engine`), Forge refusal measurement, and optional ARTEX / REA companions from one workflow.
+- **One stack across five surfaces.** Run the full Pi `v1.12.0` CLI (`patchcage`), the chat-first Web UI (`gui/`), the JSON-lines engine (`patchcage-engine`), Forge refusal measurement, and optional ARTEX / REA companions from one workflow.
 
 ## How it works
 
@@ -79,7 +79,7 @@ Most coding agents ask you to trust both the model and the repo before running a
                                                          +----------------------------+
 
 Companions:
-  patchcage (Pi v1.12.0 CLI)  <--->  patchcage-engine  <--->  deepseek-harness-gui
+  patchcage (Pi v1.12.0 CLI)  <--->  patchcage-engine  <--->  PatchCage Web UI (gui/)
   ARTEX (separate AGPL-3.0)   --finding YAML/JSON-->   patchcage-engine
   REA MCP (host-side binary RE) ---> reverse-engineer prompt profile
 ```
@@ -101,7 +101,7 @@ Bare `patchcage` launches the full vendored [Pi coding-agent CLI](cli/UPSTREAM.m
 
 Ordinary interactive chat in `patchcage` is **unsandboxed** and can run local commands. Isolation guarantees apply only to `/sandbox` and `patchcage-engine`. See [docs/agent-mode.md](docs/agent-mode.md).
 
-### PatchCage Web UI (`deepseek-harness-gui`)
+### PatchCage Web UI (`gui/`)
 
 Built as a native plugin for the DeepSeek Harness Web UI without modifying Harness's monochrome theme or chat-first layout:
 
@@ -143,7 +143,7 @@ bash scripts/install.sh
 
 This installs `patchcage-engine` into `~/.local/bin` via `uv tool install` and builds/links `patchcage` from `cli/`. Overrides: `PATCHCAGE_REF`, `PATCHCAGE_SRC`, `PATCHCAGE_BIN`, `PATCHCAGE_SKIP_AGENT=1`, `PATCHCAGE_SKIP_GUI=1`.
 
-To register the sibling DeepSeek Harness Web UI fork, run `bash scripts/setup_gui.sh`.
+To register the in-repo Web UI plugin (`gui/`) with your sibling DeepSeek Harness checkout, run `bash scripts/setup_gui.sh`.
 
 ### Run the CLI
 
@@ -207,7 +207,7 @@ patchcage-engine forge report --run ./forge-out/run.json --prompt ./my-prompt.tx
 | Python types (strict) | `Success: no issues found in 45 source files` | `.venv/bin/python -m mypy src` |
 | PatchCage CLI (`v1.12.0`) | `142 passed` (`6` files) | `cd cli/packages/coding-agent && ../../node_modules/.bin/vitest run ...` |
 | Vendored Pi TUI (`v1.12.0`) | `1224 passed` (Work Mac upgrade check) | `cd cli/packages/tui && npm test` |
-| Web UI (`deepseek-harness-gui`) | `241 passed, 0 failed, 2 skipped` | `cd ../deepseek-harness-gui && npm run build && npm test` |
+| Web UI (`gui/`) | `241 passed, 0 failed, 2 skipped` | `cd gui && npm run build && npm test` |
 
 Docker-backed integration tests (`pytest -m docker`) skip automatically when the Docker daemon is unavailable. Live API-key paths for Forge, `CompatBar`, and LLM-turn tool cards are covered by unit/DOM tests; throwaway screenshot runs had no `DEEPSEEK_API_KEY` set.
 
@@ -242,6 +242,7 @@ Do not use PatchCage or its companions against systems you do not own or are not
 | `manifests/` | Project manifest for the packaged Flask SQL-injection demo |
 | `demo_projects/` | Authorized vulnerable demo fixture |
 | `cli/` | Vendored Pi `v1.12.0` fork (TypeScript agent, binary `patchcage`; see [cli/UPSTREAM.md](cli/UPSTREAM.md)) |
+| `gui/` | Chat-first PatchCage Web UI plugin for DeepSeek Harness (see [gui/README.md](gui/README.md)) |
 | `scripts/` | `install.sh`, `setup_gui.sh`, `setup_artex.sh`, `artex_bridge.py`, `harness_login.mjs`, image & demo builders |
 | `docs/` | Integration guides, [roadmap](docs/roadmap.md), SVG lockups, verified Web UI screenshots |
 | `tests/` | Unit and Docker-marked integration tests |

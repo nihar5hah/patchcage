@@ -94,7 +94,7 @@ describe("shared terminal launcher", () => {
 				await mkdir(join(directory, "dist/bundle"), { recursive: true });
 				await writeFile(join(directory, "package.json"), '{"type":"module"}');
 				await copyFile(
-					new URL("../../../../../deepseek-harness-gui/scripts/terminal-client.mjs", import.meta.url),
+					new URL("../../../../gui/scripts/terminal-client.mjs", import.meta.url),
 					join(directory, "scripts/terminal-client.mjs"),
 				);
 				await writeFile(

@@ -5,7 +5,8 @@ Harness owns the agent, tools, questions, jobs, model, prompt, and saved history
 The terminal uses Pi's full-screen editor and selectors. The browser keeps the
 Harness GUI and full ARTEX switch. The shared terminal does not run a Pi agent.
 
-Keep the customized Harness and GUI checkouts beside PatchCage. Chat opens
+Keep your customized `deepseek-harness` checkout beside PatchCage; the PatchCage
+GUI plugin lives in `gui/` inside this repository. Chat opens
 without checking or starting ARTEX and does not need Docker. Managed ARTEX startup
 and sandbox runs need Docker. Setup preserves existing profiles and plugins.
 

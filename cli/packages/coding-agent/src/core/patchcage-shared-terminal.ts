@@ -108,7 +108,7 @@ export async function runSharedTerminal(args: string[], browserOnly: boolean): P
 	const options = sharedTerminalOptions(args);
 	if (browserOnly && options.initialPrompt) throw new Error("Use terminal mode to submit an initial prompt");
 	const root = resolve(process.env.PATCHCAGE_ROOT ?? resolve(getPackageDir(), "../../.."));
-	const gui = resolve(process.env.PATCHCAGE_GUI_ROOT ?? resolve(root, "../deepseek-harness-gui"));
+	const gui = resolve(process.env.PATCHCAGE_GUI_ROOT ?? resolve(root, "gui"));
 	const script = join(gui, "scripts/terminal-client.mjs");
 	const viewModule =
 		!browserOnly && process.stdin.isTTY && process.stdout.isTTY
