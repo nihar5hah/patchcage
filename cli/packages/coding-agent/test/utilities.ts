@@ -153,6 +153,20 @@ export function assistantMsg(text: string) {
 }
 
 /**
+ * Read a session JSONL file and return one label per record: the message role for
+ * message entries, otherwise the entry type (e.g. "session", "model_change").
+ */
+export function readSessionFileRoles(file: string): string[] {
+	return readFileSync(file, "utf-8")
+		.trim()
+		.split("\n")
+		.map((line) => {
+			const record = JSON.parse(line);
+			return record.message?.role ?? record.type;
+		});
+}
+
+/**
  * Options for creating a test session.
  */
 export interface TestSessionOptions {
@@ -240,7 +254,7 @@ export async function createTestSession(options: TestSessionOptions = {}): Promi
 	const tempDir = join(tmpdir(), `pi-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 	mkdirSync(tempDir, { recursive: true });
 
-	const model = getModel("anthropic", "claude-sonnet-4-5")!;
+	const model = getModel("anthropic", "claude-sonnet-4-6")!;
 	const agent = new Agent({
 		getApiKey: () => API_KEY,
 		initialState: {

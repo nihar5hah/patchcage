@@ -5,28 +5,37 @@
  * gateway; only the interactive browser authorization endpoint is discovered.
  * Model catalog loading is owned by the Radius provider.
  *
- * NOTE: This module uses node:http for the OAuth callback server.
+ * Browser sign-in sends the browser back to the app's redirect catcher when the app has one
+ * (`AuthInteraction.catchRedirect`), else to this flow's own loopback callback server; pasting the
+ * final address from the browser finishes it too.
+ *
+ * An app may name its product (`RadiusOAuthOptions.product`, such as `pi-roam`). Radius reads it
+ * when the sign-in creates or finds an unfunded account and decides what to offer it; it grants
+ * nothing, and a Radius that doesn't know it ignores it.
+ *
+ * NOTE: This module uses node:http (via callback-server.ts) for the OAuth callback server.
  * It is only intended for CLI use, not browser environments.
  */
 
-// NEVER convert to top-level imports - breaks browser/Vite builds
-let _http: typeof import("node:http") | null = null;
-if (typeof process !== "undefined" && (process.versions?.node || process.versions?.bun)) {
-	import("node:http").then((m) => {
-		_http = m;
-	});
-}
-
-import { normalizeRadiusGatewayUrl } from "../../providers/radius-config.ts";
+import {
+	assertRadiusCredentialGateway,
+	normalizeRadiusGatewayUrl,
+	type RadiusOAuthCredential,
+} from "../../providers/radius-config.ts";
 import type { OAuthAuth, OAuthCredential, ProviderAuthInteraction } from "../types.ts";
+import {
+	authorizationCodeFromRedirect,
+	catchOAuthRedirectInApp,
+	startOAuthCallbackServer,
+	waitForCallbackOrManualInput,
+} from "./callback-server.ts";
 import { pollOAuthDeviceCodeFlow } from "./device-code.ts";
-import { oauthErrorHtml, oauthSuccessHtml } from "./oauth-page.ts";
 import { generatePKCE } from "./pkce.ts";
+import { trustedHttpUrl } from "./trusted-url.ts";
 
 const CALLBACK_HOST = "127.0.0.1";
 const CALLBACK_PORT = 1456;
 const CALLBACK_PATH = "/oauth/callback";
-const REDIRECT_URI = `http://${CALLBACK_HOST}:${CALLBACK_PORT}${CALLBACK_PATH}`;
 const TOKEN_EXPIRY_SKEW_MS = 60_000;
 const LOGIN_METHOD_BROWSER = "browser";
 const LOGIN_METHOD_DEVICE_CODE = "device-code";
@@ -42,6 +51,7 @@ type DeviceAuthorizationResponse = {
 	device_code: string;
 	user_code: string;
 	verification_uri: string;
+	verification_uri_complete?: string;
 	expires_in: number;
 	interval?: number;
 };
@@ -59,10 +69,11 @@ async function loadRadiusOAuthDiscovery(gateway: string, signal: AbortSignal): P
 	}
 
 	const discovery = (await response.json()) as Partial<RadiusOAuthDiscovery>;
-	if (typeof discovery.authorizationEndpoint !== "string") {
+	const authorizationEndpoint = trustedHttpUrl(discovery.authorizationEndpoint);
+	if (!authorizationEndpoint) {
 		throw new Error(`Invalid Radius OAuth config from ${gateway}`);
 	}
-	return { authorizationEndpoint: discovery.authorizationEndpoint };
+	return { authorizationEndpoint };
 }
 
 class OAuthResponseError extends Error {
@@ -103,7 +114,7 @@ async function requestOAuthToken(
 	gateway: string,
 	body: URLSearchParams,
 	signal: AbortSignal,
-): Promise<OAuthCredential> {
+): Promise<RadiusOAuthCredential> {
 	let response: Response;
 	try {
 		response = await fetch(new URL("/v1/oauth/token", gateway), {
@@ -136,145 +147,102 @@ async function requestOAuthToken(
 		refresh: data.refresh_token,
 		expires: Date.now() + data.expires_in * 1000 - TOKEN_EXPIRY_SKEW_MS,
 		scope: data.scope,
+		// The issuer, so another configured gateway later never gets these tokens.
+		gateway: new URL(gateway).origin,
 	};
-}
-
-type OAuthCallbackServer = {
-	waitForCode(): Promise<string | null>;
-	close(): void;
-};
-
-function startOAuthCallbackServer(expectedState: string, signal: AbortSignal): Promise<OAuthCallbackServer> {
-	if (!_http) {
-		throw new Error("Radius OAuth is only available in Node.js environments");
-	}
-
-	let settle: (code: string | null) => void = () => {};
-	let settled = false;
-	const wait = new Promise<string | null>((resolve) => {
-		settle = resolve;
-	});
-	const finish = (code: string | null) => {
-		if (settled) {
-			return;
-		}
-		settled = true;
-		signal.removeEventListener("abort", onAbort);
-		settle(code);
-	};
-	const onAbort = () => finish(null);
-	signal.addEventListener("abort", onAbort, { once: true });
-
-	const sendPage = (response: import("node:http").ServerResponse, status: number, html: string) => {
-		response.statusCode = status;
-		response.setHeader("content-type", "text/html; charset=utf-8");
-		response.end(html);
-	};
-
-	const server = _http.createServer((request, response) => {
-		const url = new URL(request.url ?? "/", REDIRECT_URI);
-		if (url.pathname !== CALLBACK_PATH) {
-			sendPage(response, 404, oauthErrorHtml("Callback route not found."));
-			return;
-		}
-		if (url.searchParams.get("state") !== expectedState) {
-			sendPage(response, 400, oauthErrorHtml("OAuth state mismatch."));
-			return;
-		}
-
-		const error = url.searchParams.get("error");
-		if (error) {
-			sendPage(response, 400, oauthErrorHtml(url.searchParams.get("error_description") ?? error));
-			finish(null);
-			return;
-		}
-
-		const code = url.searchParams.get("code");
-		if (!code) {
-			sendPage(response, 400, oauthErrorHtml("Missing authorization code."));
-			return;
-		}
-
-		sendPage(response, 200, oauthSuccessHtml("Signed in to Radius. You may now close this page."));
-		finish(code);
-	});
-
-	return new Promise((resolve) => {
-		server
-			.listen(CALLBACK_PORT, CALLBACK_HOST, () => {
-				resolve({
-					waitForCode: () => wait,
-					close: () => {
-						finish(null);
-						server.close();
-					},
-				});
-			})
-			.once("error", () => {
-				finish(null);
-				resolve({ waitForCode: async () => null, close: () => {} });
-			});
-	});
 }
 
 async function loginWithBrowser(
 	gateway: string,
 	authorizationEndpoint: string,
+	product: string | undefined,
 	interaction: ProviderAuthInteraction,
 ): Promise<OAuthCredential> {
 	const { verifier, challenge } = await generatePKCE();
 	const state = crypto.randomUUID();
-	const authorizeUrl = new URL(authorizationEndpoint);
-	authorizeUrl.search = new URLSearchParams({
-		response_type: "code",
-		client_id: OAUTH_CLIENT_ID,
-		redirect_uri: REDIRECT_URI,
-		scope: OAUTH_SCOPE,
-		code_challenge: challenge,
-		code_challenge_method: "S256",
-		handoff: "url",
-		state,
-	}).toString();
-
-	const callbackServer = await startOAuthCallbackServer(state, interaction.signal);
-	interaction.notify({ type: "progress", message: `Listening for OAuth callback on ${REDIRECT_URI}` });
-	interaction.notify({
-		type: "auth_url",
-		url: authorizeUrl.toString(),
-		instructions: "Continue in your browser.",
-	});
-
-	try {
-		const code = await callbackServer.waitForCode();
-		if (!code) {
-			if (interaction.signal.aborted) {
-				throw new Error("Login cancelled");
-			}
-			throw new Error("OAuth callback did not complete.");
-		}
-		return await requestOAuthToken(
+	const exchange = (code: string, redirectUri: string): Promise<OAuthCredential> =>
+		requestOAuthToken(
 			gateway,
 			new URLSearchParams({
 				grant_type: "authorization_code",
 				client_id: OAUTH_CLIENT_ID,
-				redirect_uri: REDIRECT_URI,
+				redirect_uri: redirectUri,
 				code,
 				code_verifier: verifier,
 			}),
 			interaction.signal,
 		);
+	const listen = (port: number) =>
+		startOAuthCallbackServer({
+			providerName: "Radius",
+			host: CALLBACK_HOST,
+			port,
+			path: CALLBACK_PATH,
+			state,
+			complete: exchange,
+			signal: interaction.signal,
+		});
+
+	// Radius accepts any loopback redirect with an explicit port. The app's catcher comes first; else this flow listens
+	// on its usual port, then on a free one.
+	const caught = await catchOAuthRedirectInApp(interaction, {
+		providerName: "Radius",
+		accepts: { type: "loopback" },
+		state,
+		complete: exchange,
+	});
+	const callback = caught ?? (await listen(CALLBACK_PORT).catch(() => listen(0)));
+	const { redirectUri } = callback;
+
+	try {
+		const authorizeUrl = new URL(authorizationEndpoint);
+		authorizeUrl.search = new URLSearchParams({
+			response_type: "code",
+			client_id: OAUTH_CLIENT_ID,
+			redirect_uri: redirectUri,
+			scope: OAUTH_SCOPE,
+			code_challenge: challenge,
+			code_challenge_method: "S256",
+			handoff: "url",
+			state,
+			...(product === undefined ? {} : { product }),
+		}).toString();
+		if (!caught) interaction.notify({ type: "progress", message: `Listening for OAuth callback on ${redirectUri}` });
+		interaction.notify({
+			type: "auth_url",
+			url: authorizeUrl.toString(),
+			instructions: "Continue in your browser.",
+		});
+
+		const result = await waitForCallbackOrManualInput(interaction, callback, {
+			message:
+				"Continue in your browser. If the browser is on another machine, paste the final address from its address bar here:",
+			placeholder: redirectUri,
+		});
+		if (result.type === "callback") return result.value;
+		const code = authorizationCodeFromRedirect(result.input, "Radius", state);
+		interaction.notify({ type: "progress", message: "Exchanging authorization code for tokens..." });
+		return await exchange(code, redirectUri);
 	} finally {
-		callbackServer.close();
+		callback.close();
 	}
 }
 
-async function requestDeviceAuthorization(gateway: string, signal: AbortSignal): Promise<DeviceAuthorizationResponse> {
+async function requestDeviceAuthorization(
+	gateway: string,
+	product: string | undefined,
+	signal: AbortSignal,
+): Promise<DeviceAuthorizationResponse> {
 	let response: Response;
 	try {
 		response = await fetch(new URL("/v1/oauth/device", gateway), {
 			method: "POST",
 			headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({ client_id: OAUTH_CLIENT_ID, scope: OAUTH_SCOPE }),
+			body: new URLSearchParams({
+				client_id: OAUTH_CLIENT_ID,
+				scope: OAUTH_SCOPE,
+				...(product === undefined ? {} : { product }),
+			}),
 			signal,
 		});
 	} catch (error) {
@@ -292,22 +260,36 @@ async function requestDeviceAuthorization(gateway: string, signal: AbortSignal):
 	if (!data.device_code || !data.user_code || !data.verification_uri || !data.expires_in) {
 		throw new Error("Radius OAuth device authorization response is missing required fields");
 	}
+	const verificationUri = trustedHttpUrl(data.verification_uri);
+	if (!verificationUri) {
+		throw new Error("Untrusted verification_uri in Radius OAuth device authorization response");
+	}
+
+	const verificationUriComplete = trustedHttpUrl(data.verification_uri_complete);
 
 	return {
 		device_code: data.device_code,
 		user_code: data.user_code,
-		verification_uri: data.verification_uri,
+		verification_uri: verificationUri,
+		...(verificationUriComplete === null ? {} : { verification_uri_complete: verificationUriComplete }),
 		expires_in: data.expires_in,
 		interval: data.interval,
 	};
 }
 
-async function loginWithDeviceCode(gateway: string, interaction: ProviderAuthInteraction): Promise<OAuthCredential> {
-	const device = await requestDeviceAuthorization(gateway, interaction.signal);
+async function loginWithDeviceCode(
+	gateway: string,
+	product: string | undefined,
+	interaction: ProviderAuthInteraction,
+): Promise<OAuthCredential> {
+	const device = await requestDeviceAuthorization(gateway, product, interaction.signal);
 	interaction.notify({
 		type: "device_code",
 		userCode: device.user_code,
 		verificationUri: device.verification_uri,
+		...(device.verification_uri_complete === undefined
+			? {}
+			: { verificationUriComplete: device.verification_uri_complete }),
 		intervalSeconds: device.interval,
 		expiresInSeconds: device.expires_in,
 	});
@@ -352,6 +334,8 @@ async function loginWithDeviceCode(gateway: string, interaction: ProviderAuthInt
 export interface RadiusOAuthOptions {
 	name: string;
 	gateway: string;
+	/** The app signing in, as Radius names its products (`pi-roam`); Radius decides what its new accounts are offered. */
+	product?: string;
 }
 
 export function createRadiusOAuth(options: RadiusOAuthOptions): OAuthAuth {
@@ -371,19 +355,21 @@ export function createRadiusOAuth(options: RadiusOAuthOptions): OAuthAuth {
 						label: "Sign in with device code (when signing in from another device)",
 					},
 				],
+				default: LOGIN_METHOD_BROWSER,
 			});
 
 			if (loginMethod === LOGIN_METHOD_DEVICE_CODE) {
-				return loginWithDeviceCode(gateway, interaction);
+				return loginWithDeviceCode(gateway, options.product, interaction);
 			}
 			if (loginMethod === LOGIN_METHOD_BROWSER) {
 				const discovery = await loadRadiusOAuthDiscovery(gateway, interaction.signal);
-				return loginWithBrowser(gateway, discovery.authorizationEndpoint, interaction);
+				return loginWithBrowser(gateway, discovery.authorizationEndpoint, options.product, interaction);
 			}
 			throw new Error(`Unknown ${options.name} sign-in method: ${loginMethod}`);
 		},
 
 		async refresh(credential, signal): Promise<OAuthCredential> {
+			assertRadiusCredentialGateway(credential, gateway);
 			const refreshed = await requestOAuthToken(
 				gateway,
 				new URLSearchParams({
@@ -397,6 +383,7 @@ export function createRadiusOAuth(options: RadiusOAuthOptions): OAuthAuth {
 		},
 
 		async toAuth(credential) {
+			assertRadiusCredentialGateway(credential, gateway);
 			return { apiKey: credential.access };
 		},
 	};

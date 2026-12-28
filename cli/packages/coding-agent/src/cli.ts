@@ -1,21 +1,35 @@
 #!/usr/bin/env node
-/**
- * CLI entry point for the refactored coding agent.
- * Uses main.ts with AgentSession and new mode modules.
- *
- * Test with: npx tsx src/cli-new.ts [args...]
- */
-import { APP_NAME } from "./config.ts";
-import { configureHttpDispatcher } from "./core/http-dispatcher.ts";
+import { setupCli } from "./cli/setup.ts";
+import { parseLaunchArgs } from "./core/patchcage-launcher.ts";
+import { sharedHostStatus, stopSharedHost } from "./core/patchcage-shared-host.ts";
+import { runSharedTerminal } from "./core/patchcage-shared-terminal.ts";
 import { main } from "./main.ts";
 
-process.title = APP_NAME;
-process.env.PI_CODING_AGENT = "true";
-process.env.AI_AGENT = "pi";
-process.emitWarning = (() => {}) as typeof process.emitWarning;
+setupCli();
 
-// Configure undici's global dispatcher before provider SDKs issue requests.
-// Runtime settings are applied once SettingsManager has loaded global/project settings.
-configureHttpDispatcher();
+async function run(): Promise<void> {
+	const tty = process.stdin.isTTY === true && process.stdout.isTTY === true;
+	const launch = parseLaunchArgs(process.argv.slice(2), tty);
+	try {
+		if (launch.args[0] === "server") {
+			if (launch.args.length !== 2 || !["status", "stop"].includes(launch.args[1])) {
+				throw new Error("Usage: patchcage server status|stop");
+			}
+			if (launch.args[1] === "stop") await stopSharedHost();
+			else {
+				const host = await sharedHostStatus();
+				process.stdout.write(
+					host ? `PatchCage server: ${host.url} (PID ${host.pid})\n` : "No saved PatchCage server is running.\n",
+				);
+			}
+		} else if (launch.startGui) await runSharedTerminal(launch.args, launch.guiOnly);
+		else {
+			await main(launch.args);
+		}
+	} catch (error) {
+		process.stderr.write(`${error instanceof Error ? error.message : "PatchCage launch failed"}\n`);
+		process.exitCode ||= 1;
+	}
+}
 
-main(process.argv.slice(2));
+void run();

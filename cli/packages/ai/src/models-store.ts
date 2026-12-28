@@ -1,7 +1,8 @@
-import type { Api, Model } from "./types.ts";
+import type { AnyModel } from "./types.ts";
 
 export interface ModelsStoreEntry {
-	models: readonly Model<Api>[];
+	/** Persisted models of every type. */
+	models: readonly AnyModel[];
 	/** Unix timestamp from the remote catalog's Last-Modified header. */
 	lastModified?: number;
 	/** Unix timestamp of the last completed remote check. */
@@ -11,6 +12,11 @@ export interface ModelsStoreEntry {
 	 * (quotes included) and echoed back as If-None-Match.
 	 */
 	etag?: string;
+	/**
+	 * Where the provider fetched the catalog from, for a provider whose source can change between runs (Radius: its
+	 * gateway's origin). Stored verbatim; the provider ignores a catalog of another source.
+	 */
+	source?: string;
 }
 
 export interface ModelsStoreOperationOptions {

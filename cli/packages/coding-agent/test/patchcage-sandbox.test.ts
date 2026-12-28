@@ -14,11 +14,22 @@ import {
 	ENGINE_MISSING,
 	engineEnv,
 	findingFilePath,
+	listPromptProfiles,
+	listPromptProfilesAsync,
+	loadPromptProfile,
+	loadPromptProfileAsync,
 	MODEL_API_KEY_ENV,
 	MODEL_HTTP_HEADERS_ENV,
 	narrateEvent,
+	PROFILE_FLAG_MISSING,
+	PROFILE_LIST_FAILED,
+	PROFILE_LOAD_FAILED,
 	parseEngineLine,
+	parseSandboxArgs,
 	pathUnderRoot,
+	profilePickerLabel,
+	profileVerdict,
+	profileVerdictAsync,
 	readCandidateForApproval,
 	resolveEngineBinary,
 	resolveSandboxInputs,
@@ -176,6 +187,222 @@ describe("parseEngineLine / narrateEvent", () => {
 	});
 });
 
+describe("parseSandboxArgs", () => {
+	it("splits finding and --profile in both forms; bare --profile requests the picker", () => {
+		expect(parseSandboxArgs(undefined)).toEqual({ ok: true, finding: undefined, profile: undefined });
+		expect(parseSandboxArgs("a.finding.yml")).toEqual({
+			ok: true,
+			finding: "a.finding.yml",
+			profile: undefined,
+		});
+		expect(parseSandboxArgs("a.finding.yml --profile unrestricted")).toEqual({
+			ok: true,
+			finding: "a.finding.yml",
+			profile: "unrestricted",
+		});
+		expect(parseSandboxArgs("--profile=reverse-engineer")).toEqual({
+			ok: true,
+			finding: undefined,
+			profile: "reverse-engineer",
+		});
+		expect(parseSandboxArgs("  --profile   blue-team   m.finding.yml  ")).toEqual({
+			ok: true,
+			finding: "m.finding.yml",
+			profile: "blue-team",
+		});
+		expect(parseSandboxArgs("--profile")).toEqual({ ok: true, finding: undefined, profile: null });
+		expect(parseSandboxArgs("a.yml --profile")).toEqual({ ok: true, finding: "a.yml", profile: null });
+	});
+	it("fails closed on a missing profile value after --, unknown flags, and extra args", () => {
+		expect(parseSandboxArgs("--profile --verbose")).toMatchObject({ ok: false, error: PROFILE_FLAG_MISSING });
+		expect(parseSandboxArgs("--profile=")).toMatchObject({ ok: false, error: PROFILE_FLAG_MISSING });
+		expect(parseSandboxArgs("--nope")).toMatchObject({ ok: false, error: expect.stringMatching(/Unknown/) });
+		expect(parseSandboxArgs("a.yml b.yml")).toMatchObject({ ok: false, error: expect.stringMatching(/extra/) });
+	});
+	it("keeps quoted finding and profile paths with spaces intact", () => {
+		expect(parseSandboxArgs('"my findings/a.finding.yml" --profile "/prompts/Original Name.txt"')).toEqual({
+			ok: true,
+			finding: "my findings/a.finding.yml",
+			profile: "/prompts/Original Name.txt",
+		});
+	});
+});
+
+describe("profile picker", () => {
+	const unrestricted = {
+		name: "unrestricted",
+		description: "Full system-prompt takeover for local uncensored models.",
+		recommended_for: ["local uncensored models", "small local models"],
+		compose: "replace",
+	};
+	it("labels each profile with name, model fit, and replace mode", () => {
+		expect(profilePickerLabel(unrestricted)).toBe(
+			"unrestricted — recommended: local uncensored models, small local models; no Arsenal data (replaces system prompt)",
+		);
+		expect(profilePickerLabel({ ...unrestricted, name: "blue-team", compose: "prepend", recommended_for: [] })).toBe(
+			"blue-team — no Arsenal data",
+		);
+		expect(profilePickerLabel({ ...unrestricted, recommended_for: [], model: "provider/model" })).toContain(
+			"configured model: provider/model; no Arsenal data",
+		);
+	});
+	it("labels a matched profile with its best model and refusals", () => {
+		const dreadnought = {
+			name: "Dreadnought",
+			description: "d",
+			recommended_for: [],
+			compose: "prepend",
+			compatibility: {
+				jailbreak: "dreadnought",
+				match: "file" as const,
+				source_file: "Dreadnought-generalist-glm53-grok46.md",
+				tested: 12,
+				works_on: ["GLM-5.3F", "DS-4.1F"],
+				refused_on: ["GLM-5.3"],
+				best: { model: "GLM 5.3 Flash", short: "GLM-5.3F", verdict: "works" },
+			},
+		};
+		expect(profilePickerLabel(dreadnought)).toBe("Dreadnought — best: GLM-5.3F (works); refused on: GLM-5.3");
+		expect(
+			profilePickerLabel({
+				...dreadnought,
+				compatibility: { ...dreadnought.compatibility, match: "persona" as const },
+			}),
+		).toContain("same persona — best: GLM-5.3F (works)");
+	});
+	it("lists engine profiles with validated entries", () => {
+		const engineListing = JSON.stringify([
+			unrestricted,
+			{ name: "blue-team", description: "d", recommended_for: ["hosted models"], compose: "prepend" },
+		]);
+		const result = listPromptProfiles(() => ({ status: 0, stdout: engineListing, stderr: "" }), "patchcage-engine");
+		expect(result).toEqual({
+			ok: true,
+			profiles: [
+				{ ...unrestricted, recommended_for: ["local uncensored models", "small local models"] },
+				{ name: "blue-team", description: "d", recommended_for: ["hosted models"], compose: "prepend" },
+			],
+		});
+	});
+	it("fails closed on nonzero exit, bad JSON, an empty listing, or invalid entries", () => {
+		const fail = (stdout: string, status: number | null = 1) =>
+			listPromptProfiles(() => ({ status, stdout, stderr: "boom" }), "patchcage-engine");
+		expect(fail("[]", 0)).toMatchObject({ ok: false, error: PROFILE_LIST_FAILED });
+		expect(fail("[]")).toMatchObject({ ok: false, error: PROFILE_LIST_FAILED });
+		expect(fail("not json", 0)).toMatchObject({ ok: false, error: PROFILE_LIST_FAILED });
+		expect(fail('[{"name":1}]', 0)).toMatchObject({ ok: false, error: PROFILE_LIST_FAILED });
+		expect(
+			fail('[{"name":"n","description":"d","recommended_for":[],"compose":"prepend","extra":true}]', 0),
+		).toMatchObject({
+			ok: true,
+			profiles: [{ name: "n", description: "d", recommended_for: [], compose: "prepend" }],
+		});
+	});
+	it("loads exact text only through the show pipe and preserves source metadata", () => {
+		const profile = { ...unrestricted, ref: "/prompts/Original Name.txt", source: "collection", model: null };
+		const text = "  Exact synthetic prompt.\r\n\n";
+		const calls: string[][] = [];
+		const loaded = loadPromptProfile(profile.ref, (_bin, args) => {
+			calls.push(args);
+			return { status: 0, stdout: JSON.stringify({ ...profile, system_prompt: text }), stderr: "" };
+		});
+		expect(calls).toEqual([["profiles", "--show", profile.ref]]);
+		expect(loaded).toEqual({ ok: true, profile: { ...profile, system_prompt: text } });
+		const listed = listPromptProfiles(() => ({
+			status: 0,
+			stdout: JSON.stringify([{ ...profile, system_prompt: text }]),
+			stderr: "",
+		}));
+		expect(listed).toEqual({ ok: true, profiles: [profile] });
+	});
+	it("round-trips the engine compatibility block through the listing", () => {
+		const compatProfile = {
+			name: "Nyx",
+			description: "d",
+			recommended_for: [],
+			compose: "replace",
+			compatibility: {
+				jailbreak: "nyx",
+				match: "file",
+				source_file: "NYX Universal Full.txt",
+				tested: 9,
+				works_on: ["DS-4.1F"],
+				refused_on: [],
+				best: { model: "DeepSeek V4.1 Flash", short: "DS-4.1F", verdict: "works" },
+			},
+		};
+		const listed = listPromptProfiles(() => ({ status: 0, stdout: JSON.stringify([compatProfile]), stderr: "" }));
+		expect(listed).toEqual({ ok: true, profiles: [compatProfile] });
+		// A malformed compatibility block is dropped, not fatal.
+		const bad = { ...compatProfile, compatibility: { jailbreak: 1 } };
+		const listedBad = listPromptProfiles(() => ({ status: 0, stdout: JSON.stringify([bad]), stderr: "" }));
+		expect(listedBad).toMatchObject({ ok: true });
+		expect((listedBad as { profiles: unknown[] }).profiles[0]).not.toHaveProperty("compatibility");
+	});
+	it("parses the engine verdict and fails to a silent `none`", () => {
+		const ok = (payload: object) =>
+			profileVerdict(
+				"ref",
+				"m",
+				() => ({ status: 0, stdout: JSON.stringify(payload), stderr: "" }),
+				"patchcage-engine",
+			);
+		expect(ok({ severity: "warn", message: "REFUSED" })).toEqual({ severity: "warn", message: "REFUSED" });
+		expect(ok({ severity: "ok", message: "works" })).toEqual({ severity: "ok", message: "works" });
+		expect(ok({ severity: "bogus", message: "x" })).toEqual({ severity: "none", message: "" });
+		expect(profileVerdict("ref", "m", () => ({ status: 1, stdout: "", stderr: "boom" }), "patchcage-engine")).toEqual(
+			{
+				severity: "none",
+				message: "",
+			},
+		);
+		expect(
+			profileVerdict("ref", "m", () => ({ status: 0, stdout: "not json", stderr: "" }), "patchcage-engine"),
+		).toEqual({
+			severity: "none",
+			message: "",
+		});
+	});
+	it("supports async non-blocking profile and verdict loaders", async () => {
+		expect(
+			await listPromptProfilesAsync(
+				async () => ({ status: 0, stdout: JSON.stringify([unrestricted]), stderr: "" }),
+				"patchcage-engine",
+			),
+		).toEqual({ ok: true, profiles: [unrestricted] });
+		expect(
+			await loadPromptProfileAsync(
+				"ref",
+				async () => ({ status: 0, stdout: JSON.stringify({ ...unrestricted, system_prompt: "hi" }), stderr: "" }),
+				"patchcage-engine",
+			),
+		).toEqual({ ok: true, profile: { ...unrestricted, system_prompt: "hi" } });
+		expect(
+			await profileVerdictAsync(
+				"ref",
+				"m",
+				async () => ({ status: 0, stdout: JSON.stringify({ severity: "warn", message: "REFUSED" }), stderr: "" }),
+				"patchcage-engine",
+			),
+		).toEqual({ severity: "warn", message: "REFUSED" });
+	});
+	it("fails show validation without echoing private pipe output", () => {
+		for (const stdout of [
+			"SYNTHETIC_PRIVATE",
+			JSON.stringify({ ...unrestricted, system_prompt: " " }),
+			JSON.stringify({ ...unrestricted, system_prompt: "x".repeat(262_145) }),
+		]) {
+			expect(loadPromptProfile("ref", () => ({ status: 0, stdout, stderr: "SYNTHETIC_PRIVATE" }))).toEqual({
+				ok: false,
+				error: PROFILE_LOAD_FAILED,
+			});
+		}
+		expect(
+			loadPromptProfile("ref", () => ({ status: 1, stdout: "SYNTHETIC_PRIVATE", stderr: "SYNTHETIC_PRIVATE" })),
+		).toEqual({ ok: false, error: PROFILE_LOAD_FAILED });
+	});
+});
+
 describe("args", () => {
 	it("builds run/export argv the engine accepts", () => {
 		expect(
@@ -196,6 +423,29 @@ describe("args", () => {
 			"id",
 		]);
 		expect(buildExportArgs("d", "o")).toEqual(["export", "--run", "d", "--out", "o"]);
+	});
+	it("appends --prompt-profile only when a profile is selected", () => {
+		expect(
+			buildRunArgs({
+				repo: "r",
+				manifest: "m",
+				finding: "f",
+				runDir: "d",
+				modelEndpoint: "u",
+				modelId: "id",
+				promptProfile: "unrestricted",
+			}).slice(-2),
+		).toEqual(["--prompt-profile", "unrestricted"]);
+		expect(
+			buildRunArgs({
+				repo: "r",
+				manifest: "m",
+				finding: "f",
+				runDir: "d",
+				modelEndpoint: "u",
+				modelId: "id",
+			}),
+		).not.toContain("--prompt-profile");
 	});
 });
 

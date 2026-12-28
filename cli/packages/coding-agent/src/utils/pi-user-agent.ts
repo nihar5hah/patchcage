@@ -1,4 +1,6 @@
+import { formatUserAgent } from "@earendil-works/pi-ai";
+
+/** pi's `User-Agent` for its own requests to pi.dev, ending in its client token `pi-coding-agent`. */
 export function getPiUserAgent(version: string): string {
-	const runtime = process.versions.bun ? `bun/${process.versions.bun}` : `node/${process.version}`;
-	return `pi/${version} (${process.platform}; ${runtime}; ${process.arch})`;
+	return formatUserAgent({ userAgent: "detailed", version, client: "pi-coding-agent" });
 }
