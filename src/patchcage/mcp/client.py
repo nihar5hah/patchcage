@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from mcp import Client, StdioServerParameters
+from mcp.shared.exceptions import MCPError
+from mcp.types import REQUEST_TIMEOUT
 
 # Must exceed the largest legitimate result: a max-size patch (limits.patch_bytes,
 # default 65_536) returns from get_current_diff with git-regenerated overhead, and
@@ -35,6 +38,12 @@ def _parse_tool_error(text: str) -> MCPToolError:
     return MCPToolError("TOOL_ERROR", text)
 
 
+def _is_mcp_timeout(error: Exception) -> bool:
+    if isinstance(error, ExceptionGroup):
+        return all(_is_mcp_timeout(inner) for inner in error.exceptions)
+    return isinstance(error, MCPError) and error.code == REQUEST_TIMEOUT
+
+
 class WorkspaceMCPClient:
     def __init__(self, container_id: str, *, timeout_seconds: float = 90) -> None:
         self._params = StdioServerParameters(
@@ -59,8 +68,17 @@ class WorkspaceMCPClient:
         self._client: Client | None = None
 
     async def __aenter__(self) -> WorkspaceMCPClient:
+        # MCP v2 applies this limit per request, so model work between calls may idle.
         self._client = Client(self._params, read_timeout_seconds=self._timeout_seconds)
-        await self._client.__aenter__()
+        try:
+            # Auto-discovery uses its own SDK timeout; bound the whole startup too.
+            async with asyncio.timeout(self._timeout_seconds):
+                await self._client.__aenter__()
+        except Exception as error:
+            self._client = None
+            if isinstance(error, TimeoutError) or _is_mcp_timeout(error):
+                raise MCPToolError("MCP_TIMEOUT", "workspace MCP request timed out") from None
+            raise
         return self
 
     async def __aexit__(
@@ -70,8 +88,23 @@ class WorkspaceMCPClient:
         tb: object,
     ) -> None:
         assert self._client is not None
-        await self._client.__aexit__(exc_type, exc, tb)
-        self._client = None
+        try:
+            await self._client.__aexit__(exc_type, exc, tb)
+        except Exception as error:
+            if _is_mcp_timeout(error):
+                raise MCPToolError("MCP_TIMEOUT", "workspace MCP request timed out") from None
+            # SDK task groups can wrap the body exception even after a clean teardown.
+            while (
+                error is not exc
+                and isinstance(error, ExceptionGroup)
+                and len(error.exceptions) == 1
+            ):
+                error = error.exceptions[0]
+            if error is exc:
+                return None
+            raise
+        finally:
+            self._client = None
 
     @property
     def client(self) -> Client:

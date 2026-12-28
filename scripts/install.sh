@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # PatchCage installer: uv tool → patchcage-engine; optional Node agent → patchcage.
-# Agent mode does not need Docker. Live /sandbox does.
+# Terminal-only agent mode needs no Docker. ARTEX and live /sandbox do.
 #
 #   curl -fsSL https://raw.githubusercontent.com/nihar5hah/patchcage/main/scripts/install.sh | bash
 #   bash scripts/install.sh   # from a checkout: installs that tree
@@ -12,6 +12,7 @@
 #   PATCHCAGE_HOME   clone/cache root (default: ~/.patchcage)
 #   PATCHCAGE_BIN    bin dir  (default: ~/.local/bin)
 #   PATCHCAGE_SKIP_AGENT=1  engine only
+#   PATCHCAGE_SKIP_GUI=1    TUI without the companion GUI
 set -euo pipefail
 
 REPO="${PATCHCAGE_REPO:-https://github.com/nihar5hah/patchcage.git}"
@@ -118,7 +119,7 @@ install_agent() {
   fi
   if ! node_ok; then
     say "Skipping agent: need Node ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}+ on PATH (engine-only install is fine)."
-    say "  Agent mode does not need Docker; install Node and re-run this script to add \`patchcage\`."
+    say "  Terminal-only agent mode needs no Docker; install Node and re-run to add \`patchcage\`."
     return
   fi
   need_cmd npm
@@ -134,6 +135,9 @@ install_agent() {
   mkdir -p "${BIN_DIR}"
   ln -sfn "${cli_js}" "${BIN_DIR}/patchcage"
   say "  → ${BIN_DIR}/patchcage"
+  if [[ "${PATCHCAGE_SKIP_GUI:-}" != "1" ]]; then
+    bash "${SRC}/scripts/setup_gui.sh"
+  fi
 }
 
 print_next() {
@@ -151,7 +155,8 @@ print_next() {
   fi
   say ""
   say "Next: point a Completions model at Ollama/llama.cpp (see README), then \`patchcage\`."
-  say "Docker + \`python scripts/build_runtime_image.py\` only when you run /sandbox."
+  say "Normal launch needs Docker for ARTEX; use \`patchcage --no-gui\` for terminal-only chat."
+  say "Live /sandbox also needs \`python scripts/build_runtime_image.py\`."
 }
 
 main() {

@@ -18,7 +18,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import uuid4
 
 from pydantic import Field
@@ -50,6 +50,7 @@ from patchcage.harness.loop_supervisor import LoopSupervisor
 from patchcage.harness.state_machine import is_terminal, transition
 from patchcage.mcp import MCPToolError
 from patchcage.policy import PatchPolicyError, inspect_patch
+from patchcage.prompt_profiles import PromptProfileRef
 from patchcage.sandbox.docker_runtime import SandboxError
 from patchcage.snapshot import SnapshotArtifact, SnapshotError, create_snapshot
 
@@ -79,7 +80,7 @@ class WorkspaceSession(Protocol):
 
     async def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
 
-    def run_host_check(self, name: str) -> CheckResult: ...
+    def run_host_check(self, name: str, *, timeout_seconds: float) -> CheckResult: ...
 
 
 class Snapshotter(Protocol):
@@ -103,6 +104,9 @@ class RunRequest(StrictModel):
     finding: Finding
     instructions: str | None = Field(default=None, max_length=4_000)
     model_id: str = Field(default="scripted", max_length=500)
+    # The resolved prompt profile (name + digest) used to steer the model.
+    # Recorded in evidence so the steering text is auditable per run.
+    prompt_profile: PromptProfileRef | None = None
 
 
 class RunResult(StrictModel):
@@ -150,13 +154,41 @@ def _summarize_tool_result(tool: str, payload: dict[str, Any]) -> str:
     return _cap_text(f"{tool} -> {rendered}", LAST_TOOL_RESULT_LIMIT)
 
 
+_TRUNCATED_SUFFIX = "…[truncated]"
+
+
 def _cap_text(text: str, limit: int) -> str:
-    suffix = "…[truncated]"
-    return text if len(text) <= limit else text[: limit - len(suffix)] + suffix
+    if len(text) <= limit:
+        return text
+    if limit <= len(_TRUNCATED_SUFFIX):
+        return text[: max(limit, 0)]
+    return text[: limit - len(_TRUNCATED_SUFFIX)] + _TRUNCATED_SUFFIX
 
 
 def _cap_outcome(text: str) -> str:
     return _cap_text(text, OUTCOME_LIMIT)
+
+
+_REJECTION_PREFIX = "previous output rejected by the host: "
+_KEPT_RESULT_HEADER = "\n\nmost recent host result (still current):\n"
+
+
+def _rejection_note(error: object, previous: str | None) -> str:
+    """Report a rejected model output without discarding the last real result.
+
+    A single empty or malformed reply must not erase the file the model just
+    read; otherwise it re-reads, gets rejected again, and burns its budget.
+    """
+    note = f"{_REJECTION_PREFIX}{error}"
+    if previous and previous.startswith(_REJECTION_PREFIX):
+        _, sep, kept = previous.partition(_KEPT_RESULT_HEADER)
+        previous = kept if sep else None
+    if not previous:
+        return _cap_text(note, LAST_TOOL_RESULT_LIMIT)
+    room = LAST_TOOL_RESULT_LIMIT - len(note) - len(_KEPT_RESULT_HEADER)
+    if room <= len(_TRUNCATED_SUFFIX):
+        return _cap_text(note, LAST_TOOL_RESULT_LIMIT)
+    return note + _KEPT_RESULT_HEADER + _cap_text(previous, room)
 
 
 def _summarize_failures(results: list[CheckResult]) -> str:
@@ -167,12 +199,12 @@ def _summarize_failures(results: list[CheckResult]) -> str:
 
 
 class HarnessRunner:
-    """Single-use driver for one remediation run."""
+    """Single-use driver for one remediation run or baseline check."""
 
     def __init__(
         self,
         *,
-        gateway: ModelGateway,
+        gateway: ModelGateway | None = None,
         session_factory: SessionFactory,
         run_dir: Path,
         snapshotter: Snapshotter = create_snapshot,
@@ -189,20 +221,34 @@ class HarnessRunner:
         self._concluded = False
         self._final: RunResult | None = None
         self._provenance: dict[str, Any] = {}
+        self._check_attempts: dict[str, int] = {}
 
     async def run(self, request: RunRequest) -> RunResult:
+        if self._gateway is None:
+            raise ValueError("remediation requires a model gateway; use check for baseline checks")
+        return await self._execute(request, check_only=False)
+
+    async def check(self, request: RunRequest) -> RunResult:
+        return await self._execute(request, check_only=True)
+
+    async def _execute(self, request: RunRequest, *, check_only: bool) -> RunResult:
         if self._started:
             raise RuntimeError("HarnessRunner is single-use")
         self._started = True
 
         run_id = uuid4().hex
         self._provenance = {
-            "model_id": request.model_id,
             "manifest_sha256": hashlib.sha256(
                 request.manifest.model_dump_json().encode()
             ).hexdigest(),
             "finding": request.finding.model_dump(mode="json"),
         }
+        if not check_only:
+            self._provenance["model_id"] = request.model_id
+        if not check_only and request.prompt_profile is not None:
+            self._provenance["prompt_profile"] = request.prompt_profile.model_dump(
+                mode="json"
+            )
         limits = request.manifest.limits
         budgets = BudgetTracker(limits=limits)
         supervisor = LoopSupervisor(max_identical_failures=limits.identical_failed_actions)
@@ -213,14 +259,16 @@ class HarnessRunner:
         candidate_sha256: str | None = None
 
         try:
-            health = await self._gateway.health()
-            if not health.ok:
-                return self._conclude(
-                    run_id,
-                    RunPhase.MODEL_UNAVAILABLE,
-                    f"model unavailable: {health.detail}",
-                    check_results,
-                )
+            if not check_only:
+                assert self._gateway is not None
+                health = await self._gateway.health()
+                if not health.ok:
+                    return self._conclude(
+                        run_id,
+                        RunPhase.MODEL_UNAVAILABLE,
+                        f"model unavailable: {health.detail}",
+                        check_results,
+                    )
             self._advance(RunPhase.PREFLIGHT_VALIDATED)
 
             try:
@@ -248,9 +296,9 @@ class HarnessRunner:
             async with self._session_factory(snapshot) as session:
                 self._provenance["image_id"] = session.image_id
                 baseline_ok, baseline_results = self._run_ladder(
-                    session, request.manifest, baseline=True, fail_fast=True
+                    session, request.manifest, budgets, check_results,
+                    stage="baseline", fail_fast=True,
                 )
-                check_results.extend(baseline_results)
                 if not baseline_ok:
                     last = baseline_results[-1]
                     if last.name in ("scanner", "security"):
@@ -267,7 +315,16 @@ class HarnessRunner:
                         check_results,
                     )
                 self._advance(RunPhase.BASELINE_VERIFIED)
+                if check_only:
+                    budgets.assert_within_wall_clock()
+                    return self._conclude(
+                        run_id,
+                        RunPhase.CHECK_PASSED,
+                        "sandbox checks passed; baseline expectations met",
+                        check_results,
+                    )
 
+                assert self._gateway is not None
                 definitions = await session.list_tools()
                 tools = [name for name in definitions if name not in MODEL_HIDDEN_TOOLS]
                 self._advance(RunPhase.INVESTIGATING)
@@ -302,10 +359,10 @@ class HarnessRunner:
                             return self._conclude(
                                 run_id,
                                 RunPhase.INVALID_MODEL_OUTPUT,
-                                "model repeatedly produced invalid output",
+                                f"model repeatedly produced invalid output: {error}",
                                 check_results,
                             )
-                        last_tool_result = f"previous output rejected by the host: {error}"
+                        last_tool_result = _rejection_note(error, last_tool_result)
                         continue
                     budgets.consume(BudgetName.MODEL_TURNS)
                     self._emit(
@@ -377,14 +434,14 @@ class HarnessRunner:
                         self._advance(RunPhase.WORKING_VERIFICATION)
 
                         verified, ladder_results = self._run_ladder(
-                            session, request.manifest, baseline=False, fail_fast=False
+                            session, request.manifest, budgets, check_results,
+                            stage="working", fail_fast=False,
                         )
-                        check_results.extend(ladder_results)
                         if verified:
-                            replay_ok, replay_results = await self._clean_replay(
-                                snapshot, candidate_patch, request.manifest
+                            replay_ok, _ = await self._clean_replay(
+                                snapshot, candidate_patch, request.manifest, budgets, check_results
                             )
-                            check_results.extend(replay_results)
+                            budgets.assert_within_wall_clock()
                             if not replay_ok:
                                 return self._conclude(
                                     run_id,
@@ -393,6 +450,7 @@ class HarnessRunner:
                                     check_results,
                                 )
                             self._advance(RunPhase.CLEAN_REPLAY_VERIFIED)
+                            budgets.assert_within_wall_clock()
                             return self._conclude(
                                 run_id,
                                 RunPhase.AWAITING_APPROVAL,
@@ -515,6 +573,7 @@ class HarnessRunner:
             )
         except PatchPolicyError as error:
             budgets.consume(BudgetName.POLICY_VIOLATIONS)
+            self._emit("patch_rejected", {"code": error.code, "reason": str(error)})
             return _cap_outcome(f"patch rejected by host policy: {error.code}: {error}")
         oscillation = supervisor.evaluate_patch(metadata.sha256)
         if not oscillation.allowed:
@@ -533,30 +592,55 @@ class HarnessRunner:
         snapshot: SnapshotArtifact,
         candidate_patch: str,
         manifest: ProjectManifest,
+        budgets: BudgetTracker,
+        check_results: list[CheckResult],
     ) -> tuple[bool, list[CheckResult]]:
+        budgets.assert_within_wall_clock()
         async with self._session_factory(snapshot) as replay:
             await replay.call("propose_patch", {"diff": candidate_patch})
-            return self._run_ladder(replay, manifest, baseline=False, fail_fast=False)
+            return self._run_ladder(
+                replay, manifest, budgets, check_results, stage="clean_replay", fail_fast=False
+            )
 
     def _run_ladder(
         self,
         session: WorkspaceSession,
         manifest: ProjectManifest,
+        budgets: BudgetTracker,
+        check_results: list[CheckResult],
         *,
-        baseline: bool,
+        stage: Literal["baseline", "working", "clean_replay"],
         fail_fast: bool,
     ) -> tuple[bool, list[CheckResult]]:
         specs = _check_specs(manifest)
+        baseline = stage == "baseline"
+        attempt = self._check_attempts.get(stage, 0) + 1
+        self._check_attempts[stage] = attempt
         results: list[CheckResult] = []
         ok = True
         for name in CHECK_ORDER:
-            result = session.run_host_check(name)
-            results.append(result)
-            self._emit(
-                "check_result",
-                {"name": name, "status": result.status.value, "summary": result.summary},
+            budgets.assert_within_wall_clock()
+            spec = specs[name]
+            result = session.run_host_check(
+                name,
+                timeout_seconds=budgets.remaining_wall_clock_seconds,
             )
-            if not _expectation_met(specs[name], result, baseline=baseline):
+            expectation_met = _expectation_met(spec, result, baseline=baseline)
+            result = result.model_copy(
+                update={
+                    "stage": stage,
+                    "attempt": attempt,
+                    "expectation": (
+                        spec.baseline_expectation if baseline else spec.patched_expectation
+                    ),
+                    "expectation_met": expectation_met,
+                }
+            )
+            results.append(result)
+            check_results.append(result)
+            self._emit("check_result", result.model_dump(mode="json"))
+            budgets.assert_within_wall_clock()
+            if not expectation_met:
                 ok = False
                 if fail_fast:
                     break

@@ -15,3 +15,5 @@ build/
 .hypothesis/
 .agent-artifacts/
 cli/node_modules/
+# Nested AGPLv3 checkout and its local .env must never be committed here.
+artex-global/

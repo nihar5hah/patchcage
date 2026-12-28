@@ -171,3 +171,28 @@ def test_patch_size_and_line_limits_are_enforced() -> None:
             cwd=PROJECT_ROOT,
         )
     assert raised.value.code == "PATCH_TOO_LARGE"
+
+
+def test_patch_paths_do_not_depend_on_caller_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting the host inside a subdirectory of another repo must not change paths."""
+    import subprocess
+
+    outer = tmp_path / "outer"
+    nested = outer / "eng"
+    nested.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    monkeypatch.chdir(nested)
+    for name in ("GIT_DIR", "GIT_WORK_TREE"):
+        monkeypatch.setenv(name, str(outer / ".git") if name == "GIT_DIR" else str(outer))
+
+    diff = (
+        "diff --git a/src/demo_app/search.py b/src/demo_app/search.py\n"
+        "--- a/src/demo_app/search.py\n+++ b/src/demo_app/search.py\n"
+        "@@ -1 +1 @@\n-old = 1\n+new = 1\n"
+    )
+    scope = ScopeSpec(readable=["**"], writable=["src/demo_app/search.py"])
+    metadata = inspect_patch(diff, scope=scope, limits=RunLimits())
+
+    assert [f.path for f in metadata.files] == ["src/demo_app/search.py"]

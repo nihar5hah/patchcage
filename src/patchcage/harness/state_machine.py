@@ -13,6 +13,7 @@ class InvalidTransition(ValueError):
 TERMINAL_PHASES = frozenset(
     {
         RunPhase.EXPORTED,
+        RunPhase.CHECK_PASSED,
         RunPhase.MODEL_UNAVAILABLE,
         RunPhase.SOURCE_REJECTED,
         RunPhase.BASELINE_FAILED,
@@ -34,6 +35,7 @@ _ALLOWED_TRANSITIONS: dict[RunPhase, frozenset[RunPhase]] = {
             RunPhase.PREFLIGHT_VALIDATED,
             RunPhase.MODEL_UNAVAILABLE,
             RunPhase.SOURCE_REJECTED,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.CANCELLED,
         }
     ),
@@ -41,6 +43,7 @@ _ALLOWED_TRANSITIONS: dict[RunPhase, frozenset[RunPhase]] = {
         {
             RunPhase.SNAPSHOT_READY,
             RunPhase.SOURCE_REJECTED,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.SANDBOX_ERROR,
             RunPhase.CANCELLED,
         }
@@ -50,13 +53,16 @@ _ALLOWED_TRANSITIONS: dict[RunPhase, frozenset[RunPhase]] = {
             RunPhase.BASELINE_VERIFIED,
             RunPhase.BASELINE_FAILED,
             RunPhase.FINDING_NOT_REPRODUCIBLE,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.SANDBOX_ERROR,
             RunPhase.CANCELLED,
         }
     ),
     RunPhase.BASELINE_VERIFIED: frozenset(
         {
+            RunPhase.CHECK_PASSED,
             RunPhase.INVESTIGATING,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.SANDBOX_ERROR,
             RunPhase.CANCELLED,
         }
@@ -75,6 +81,7 @@ _ALLOWED_TRANSITIONS: dict[RunPhase, frozenset[RunPhase]] = {
     RunPhase.FINDING_CONFIRMED: frozenset(
         {
             RunPhase.PATCH_ENABLED,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.SANDBOX_ERROR,
             RunPhase.CANCELLED,
         }
@@ -122,6 +129,7 @@ _ALLOWED_TRANSITIONS: dict[RunPhase, frozenset[RunPhase]] = {
     RunPhase.CLEAN_REPLAY_VERIFIED: frozenset(
         {
             RunPhase.AWAITING_APPROVAL,
+            RunPhase.BUDGET_EXHAUSTED,
             RunPhase.CANCELLED,
         }
     ),

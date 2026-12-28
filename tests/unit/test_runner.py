@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,14 @@ from patchcage.gateway import (
     ModelUnavailable,
     ScriptedGateway,
 )
-from patchcage.harness.runner import HarnessRunner, RunRequest
+from patchcage.harness.context import LAST_TOOL_RESULT_LIMIT, AgentContext
+from patchcage.harness.runner import (
+    _KEPT_RESULT_HEADER,
+    _REJECTION_PREFIX,
+    HarnessRunner,
+    RunRequest,
+    _rejection_note,
+)
 from patchcage.snapshot import SnapshotArtifact, SnapshotError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -202,7 +210,7 @@ class FakeSession:
             return {"diff": regenerated, "dirty": bool(self._diff)}
         return {}
 
-    def run_host_check(self, name: str) -> CheckResult:
+    def run_host_check(self, name: str, *, timeout_seconds: float) -> CheckResult:
         assert self._check_script, f"no scripted check result left for {name}"
         result = self._check_script.pop(0)
         assert result.name == name, f"runner asked for {name}, script has {result.name}"
@@ -282,7 +290,351 @@ async def test_happy_path_reaches_awaiting_approval(tmp_path: Path) -> None:
     assert evidence["provenance"]["commit_sha"] == "0" * 40
     assert evidence["provenance"]["image_id"] == "sha256:" + "a" * 64
     assert evidence["provenance"]["model_id"] == "scripted"
+    assert "prompt_profile" not in evidence["provenance"]
     assert gateway.seen_contexts[0].tool_schemas["read_file"]["input_schema"]
+
+
+async def test_check_is_model_free_and_preserves_host_verdicts(tmp_path: Path) -> None:
+    from patchcage.engine_cli import ExportError, export_run
+
+    class ForbiddenGateway:
+        async def health(self) -> ModelHealth:
+            pytest.fail("check must not call model health")
+
+        async def next_action(self, context: object) -> AgentAction:
+            pytest.fail("check must not request a model action")
+
+    rig = Rig(ForbiddenGateway(), [_baseline_script()], tmp_path)
+    request = RunRequest(
+        repo=Path("/tmp/demo"), commit="0" * 40, manifest=_manifest(), finding=_finding()
+    )
+    result = await rig.runner.check(request)
+
+    assert result.phase.value == "check_passed"
+    assert result.candidate_patch is None
+    assert result.candidate_sha256 is None
+    assert rig.sessions[0].closed
+    assert rig.sessions[0].calls == []
+    assert rig.phases() == [
+        "preflight_validated",
+        "snapshot_ready",
+        "baseline_verified",
+        "check_passed",
+    ]
+    checks = [check.model_dump(mode="json") for check in result.check_results]
+    assert [check["expectation"] for check in checks] == [
+        "passed",
+        "finding_present",
+        "vulnerability_reproduced",
+        "passed",
+    ]
+    assert all(check["stage"] == "baseline" and check["attempt"] == 1 for check in checks)
+    assert all(check["expectation_met"] is True for check in checks)
+    assert checks[1]["status"] == checks[2]["status"] == "failed"
+    assert [event.payload for event in rig.events if event.event_type == "check_result"] == checks
+    evidence = json.loads((rig.run_dir / "evidence.json").read_text())
+    assert evidence["checks"] == checks
+    assert "model_id" not in evidence["provenance"]
+    assert not (rig.run_dir / "candidate.patch").exists()
+    with pytest.raises(ExportError, match="not awaiting_approval"):
+        export_run(rig.run_dir, tmp_path / "export")
+    with pytest.raises(RuntimeError, match="single-use"):
+        await rig.runner.check(request)
+
+
+@pytest.mark.parametrize(
+    ("check_only", "expire_after"),
+    [(True, 0), (True, 1), (True, 4)]
+    + [(False, count) for count in (0, 1, 4, 5, 8, 9, 12, 13)],
+)
+async def test_host_checks_stop_at_run_deadline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    check_only: bool,
+    expire_after: int,
+) -> None:
+    from patchcage.engine_cli import ExportError, export_run
+    from patchcage.harness.budgets import BudgetTracker
+
+    now = 0.0
+    completed: list[str] = []
+    monkeypatch.setattr(
+        "patchcage.harness.runner.BudgetTracker", partial(BudgetTracker, clock=lambda: now)
+    )
+
+    class TimedSession(FakeSession):
+        async def __aenter__(self) -> TimedSession:
+            nonlocal now
+            if not completed:
+                now = 1.0 if expire_after == 0 else 0.75
+            return self
+
+        def run_host_check(self, name: str, *, timeout_seconds: float) -> CheckResult:
+            nonlocal now
+            assert timeout_seconds == pytest.approx(0.25)
+            result = super().run_host_check(name, timeout_seconds=timeout_seconds)
+            completed.append(name)
+            if len(completed) == expire_after:
+                now = 1.0
+            return result
+
+        async def __aexit__(self, *args: object) -> None:
+            nonlocal now
+            await super().__aexit__(*args)
+            # The thirteenth boundary is clean replay teardown, after all checks.
+            if expire_after == 13 and len(completed) == 12:
+                now = 1.0
+
+    scripts = [_baseline_script() + _verified_script(), _verified_script()]
+    rig = Rig(None if check_only else ScriptedGateway([_patch_action()]), scripts, tmp_path)
+    rig.sessions = [TimedSession(script) for script in scripts]
+    request = RunRequest(
+        repo=tmp_path,
+        commit="0" * 40,
+        manifest=_manifest({"run_wall_clock_seconds": 1}),
+        finding=_finding(),
+    )
+
+    result = await (rig.runner.check(request) if check_only else rig.runner.run(request))
+
+    assert result.phase is RunPhase.BUDGET_EXHAUSTED
+    assert "run_wall_clock_seconds" in result.detail
+    assert len(completed) == min(expire_after, 12)
+    assert len(result.check_results) == len(completed)
+    assert all(session.closed for session in rig.sessions[: rig._session_index])
+    assert result.candidate_patch is None
+    assert result.candidate_sha256 is None
+    assert not (rig.run_dir / "candidate.patch").exists()
+    state = json.loads((rig.run_dir / "run_state.json").read_text())
+    assert state["phase"] == "budget_exhausted"
+    assert state["detail"] == result.detail
+    evidence = json.loads((rig.run_dir / "evidence.json").read_text())
+    checks = [check.model_dump(mode="json") for check in result.check_results]
+    assert evidence["checks"] == checks
+    assert [event.payload for event in rig.events if event.event_type == "check_result"] == checks
+    with pytest.raises(ExportError, match="not awaiting_approval"):
+        export_run(rig.run_dir, tmp_path / "export")
+
+
+@pytest.mark.parametrize("fail_preflight", [True, False])
+async def test_gateway_transport_error_is_safe_to_persist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_preflight: bool
+) -> None:
+    import httpx
+
+    from patchcage.gateway import OpenAICompatGateway
+
+    monkeypatch.delenv("PATCHCAGE_MODEL_API_KEY", raising=False)
+    monkeypatch.delenv("PATCHCAGE_MODEL_HTTP_HEADERS", raising=False)
+    endpoint = "https://synthetic-user:synthetic-pass@fixture.invalid/v1?api_key=synthetic-query"
+    endpoint += "#synthetic-fragment"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and not fail_preflight:
+            return httpx.Response(200, json={"data": []})
+        raise httpx.ConnectError(f"offline failure: {request.url}", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        gateway = OpenAICompatGateway(endpoint, "test-model", client=client)
+        rig = Rig(gateway, [_baseline_script()], tmp_path)
+        result = await rig.run()
+
+    assert result.phase is RunPhase.MODEL_UNAVAILABLE
+    assert "unreachable" in result.detail
+    assert "synthetic-" not in result.detail
+    assert "fixture.invalid" not in result.detail
+    state = json.loads((rig.run_dir / "run_state.json").read_text())
+    assert state["detail"] == result.detail
+
+
+async def test_verification_metadata_distinguishes_working_attempts_and_replay(
+    tmp_path: Path,
+) -> None:
+    failing = [_ok("compile"), _ok("scanner"), _ok("security"), _failed("unit")]
+    rig = Rig(
+        ScriptedGateway([_patch_action(), _patch_action()]),
+        [_baseline_script() + failing + _verified_script(), _verified_script()],
+        tmp_path,
+    )
+    result = await rig.run()
+
+    assert result.phase is RunPhase.AWAITING_APPROVAL
+    checks = [check.model_dump(mode="json") for check in result.check_results]
+    assert [(check["stage"], check["attempt"]) for check in checks] == (
+        [("baseline", 1)] * 4
+        + [("working", 1)] * 4
+        + [("working", 2)] * 4
+        + [("clean_replay", 1)] * 4
+    )
+    assert checks[7]["expectation_met"] is False
+    assert checks[9]["expectation"] == checks[13]["expectation"] == "finding_absent"
+    assert all(check["expectation_met"] is True for check in checks[8:])
+    evidence = json.loads((rig.run_dir / "evidence.json").read_text())
+    assert evidence["checks"] == checks
+    assert [event.payload for event in rig.events if event.event_type == "check_result"] == checks
+
+
+@pytest.mark.parametrize(
+    ("failed_check", "phase"),
+    [
+        (None, "check_passed"),
+        ("compile", "baseline_failed"),
+        ("scanner", "finding_not_reproducible"),
+        ("security", "finding_not_reproducible"),
+        ("unit", "baseline_failed"),
+    ],
+)
+def test_check_cli_uses_shared_lifecycle_without_models(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failed_check: str | None,
+    phase: str,
+) -> None:
+    from patchcage.engine_cli import main
+
+    script = _baseline_script()
+    if failed_check is not None:
+        index = next(i for i, check in enumerate(script) if check.name == failed_check)
+        script[index] = _failed(failed_check)  # No security reproduction marker.
+        if failed_check == "scanner":
+            script[index] = script[index].model_copy(update={"exit_code": 2})
+    session = FakeSession(script)
+    head_repos: list[Path] = []
+
+    def head(repo: Path) -> str:
+        head_repos.append(repo)
+        return "0" * 40
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("check must not resolve a profile, construct a gateway, or run remediation")
+
+    monkeypatch.setattr("patchcage.engine_cli._repo_head", head)
+    monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", object)
+    monkeypatch.setattr(
+        "patchcage.engine_cli.docker_session_factory", lambda **kwargs: lambda snapshot: session
+    )
+    monkeypatch.setattr(
+        "patchcage.engine_cli.HarnessRunner", partial(HarnessRunner, snapshotter=_snapshot)
+    )
+    for name in ("OpenAICompatGateway", "ScriptedGateway", "load_prompt_profile"):
+        monkeypatch.setattr(f"patchcage.engine_cli.{name}", forbidden)
+    monkeypatch.setattr(HarnessRunner, "run", forbidden)
+    monkeypatch.setattr(session, "list_tools", forbidden)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        _manifest()
+        .model_copy(update={"prompt_profile": "missing-profile"})
+        .model_dump_json(by_alias=True)
+    )
+    finding_path = tmp_path / "finding.json"
+    finding_path.write_text(_finding().model_dump_json())
+    run_dir = tmp_path / "check"
+
+    code = main(
+        [
+            "check",
+            "--repo",
+            str(tmp_path),
+            "--manifest",
+            str(manifest_path),
+            "--finding",
+            str(finding_path),
+            "--run-dir",
+            str(run_dir),
+        ]
+    )
+
+    assert code == (0 if failed_check is None else 1)
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    events = [json.loads(line) for line in captured.out.splitlines()]
+    result = events[-1]
+    assert result["event_type"] == "result"
+    assert result["status"] == phase
+    assert result["diff_ref"] is None
+    evidence = json.loads(Path(result["evidence_path"]).read_text())
+    assert evidence["phase"] == phase
+    assert result["checks"] == evidence["checks"]
+    assert [event["payload"] for event in events if event["event_type"] == "check_result"] == (
+        result["checks"]
+    )
+    assert all(check["stage"] == "baseline" for check in result["checks"])
+    assert result["checks"][-1]["expectation_met"] is (failed_check is None)
+    assert head_repos == [tmp_path]
+    assert session.closed
+    assert session.calls == []
+    assert not (run_dir / "candidate.patch").exists()
+
+
+async def test_no_gateway_requires_check_and_still_allows_it(tmp_path: Path) -> None:
+    rig = Rig(None, [_baseline_script()], tmp_path)
+    request = RunRequest(repo=tmp_path, commit="0" * 40, manifest=_manifest(), finding=_finding())
+    with pytest.raises(ValueError, match="requires a model gateway"):
+        await rig.runner.run(request)
+    assert not rig.run_dir.exists()
+    result = await rig.runner.check(request)
+    assert result.phase.value == "check_passed"
+
+
+async def test_check_cancellation_closes_session_and_persists_state(tmp_path: Path) -> None:
+    class CancelCheckSession(FakeSession):
+        def run_host_check(self, name: str, *, timeout_seconds: float) -> CheckResult:
+            raise asyncio.CancelledError
+
+    session = CancelCheckSession([])
+    runner = HarnessRunner(
+        session_factory=lambda snapshot: session,
+        run_dir=tmp_path / "run",
+        snapshotter=_snapshot,
+    )
+    request = RunRequest(repo=tmp_path, commit="0" * 40, manifest=_manifest(), finding=_finding())
+    with pytest.raises(asyncio.CancelledError):
+        await runner.check(request)
+    assert session.closed
+    state = json.loads((tmp_path / "run" / "run_state.json").read_text())
+    assert state["phase"] == "cancelled"
+    assert not (tmp_path / "run" / "candidate.patch").exists()
+
+
+async def test_check_recomputes_untrusted_expectation_metadata(tmp_path: Path) -> None:
+    bogus = _failed("compile").model_copy(
+        update={
+            "stage": "clean_replay",
+            "attempt": 99,
+            "expectation_met": True,
+        }
+    )
+    rig = Rig(None, [[bogus]], tmp_path)
+    request = RunRequest(repo=tmp_path, commit="0" * 40, manifest=_manifest(), finding=_finding())
+    result = await rig.runner.check(request)
+    assert result.phase is RunPhase.BASELINE_FAILED
+    check = result.check_results[0]
+    assert check.stage == "baseline"
+    assert check.attempt == 1
+    assert check.expectation_met is False
+
+
+async def test_prompt_profile_recorded_in_evidence(tmp_path: Path) -> None:
+    from patchcage.prompt_profiles import load_prompt_profile
+
+    gateway = ScriptedGateway([_read_action(), _patch_action()])
+    rig = Rig(gateway, [_baseline_script() + _verified_script(), _verified_script()], tmp_path)
+    profile = load_prompt_profile("reverse-engineer")
+    request = RunRequest(
+        repo=Path("/tmp/demo"),
+        commit="0" * 40,
+        manifest=_manifest(),
+        finding=_finding(),
+        prompt_profile=profile.reference(),
+    )
+
+    result = await rig.runner.run(request)
+
+    assert result.phase is RunPhase.AWAITING_APPROVAL
+    evidence = json.loads((rig.run_dir / "evidence.json").read_text())
+    recorded = evidence["provenance"]["prompt_profile"]
+    assert recorded == {"name": "reverse-engineer", "sha256": profile.reference().sha256}
 
 
 async def test_large_tool_result_is_bounded_and_run_can_continue(tmp_path: Path) -> None:
@@ -370,13 +722,16 @@ async def test_invalid_output_budget_exhaustion(tmp_path: Path) -> None:
             return ModelHealth(ok=True)
 
         async def next_action(self, context: object) -> AgentAction:
-            raise InvalidModelOutput("garbage")
+            raise InvalidModelOutput("endpoint reached its output token limit")
 
     rig = Rig(AlwaysInvalid(), [_baseline_script()], tmp_path)
 
     result = await rig.run()
 
     assert result.phase is RunPhase.INVALID_MODEL_OUTPUT
+    assert "output token limit" in result.detail
+    state = json.loads((rig.run_dir / "run_state.json").read_text())
+    assert state["detail"] == result.detail
 
 
 async def test_completion_before_patch_is_rejected(tmp_path: Path) -> None:
@@ -539,6 +894,8 @@ async def test_clean_replay_failure_ends_the_run(tmp_path: Path) -> None:
     result = await rig.run()
 
     assert result.phase is RunPhase.CLEAN_REPLAY_FAILED
+    assert all(check.stage == "clean_replay" for check in result.check_results[-4:])
+    assert result.check_results[-3].expectation_met is False
     state = json.loads((rig.run_dir / "run_state.json").read_text())
     assert state["phase"] == "clean_replay_failed"
 
@@ -691,3 +1048,58 @@ async def test_cancel_persist_failure_does_not_replace_cancelled_error(
     assert "persist failed during cancel" in capsys.readouterr().err
     assert not (rig.run_dir / "run_state.json").exists()
     assert rig.sessions[0].closed
+
+
+async def test_invalid_output_keeps_last_tool_result(tmp_path: Path) -> None:
+    """An empty reply between a read and a patch must not erase what was read."""
+
+    class FlakyGateway(ScriptedGateway):
+        def __init__(self) -> None:
+            super().__init__([_read_action(), _patch_action()])
+            self._failures = 2
+
+        async def next_action(self, context: AgentContext) -> AgentAction:
+            if len(self.seen_contexts) == 1 and self._failures:
+                self._failures -= 1
+                self.seen_contexts.append(context)
+                raise InvalidModelOutput("endpoint response had no message content")
+            return await super().next_action(context)
+
+    gateway = FlakyGateway()
+    rig = Rig(gateway, [_baseline_script() + _verified_script(), _verified_script()], tmp_path)
+
+    result = await rig.run()
+
+    assert result.phase is RunPhase.AWAITING_APPROVAL
+    after_read = gateway.seen_contexts[1].last_tool_result or ""
+    for seen in gateway.seen_contexts[2:4]:
+        text = seen.last_tool_result or ""
+        assert "previous output rejected by the host" in text
+        assert after_read and after_read in text
+        assert text.count("previous output rejected") == 1
+        assert len(text) <= LAST_TOOL_RESULT_LIMIT
+
+
+@pytest.mark.parametrize(
+    "error_len",
+    [
+        LAST_TOOL_RESULT_LIMIT + 500,
+        LAST_TOOL_RESULT_LIMIT - len(_REJECTION_PREFIX) - len(_KEPT_RESULT_HEADER),
+        LAST_TOOL_RESULT_LIMIT - len(_REJECTION_PREFIX) - len(_KEPT_RESULT_HEADER) - 5,
+        200,
+    ],
+)
+def test_rejection_note_caps_combined_length_at_limit(error_len: int) -> None:
+    error = "e" * error_len
+    previous = "p" * LAST_TOOL_RESULT_LIMIT
+
+    result = _rejection_note(error, previous)
+
+    assert len(result) <= LAST_TOOL_RESULT_LIMIT
+    assert result.startswith(_REJECTION_PREFIX)
+    if error_len == 200:
+        assert _KEPT_RESULT_HEADER in result
+        assert len(result) == LAST_TOOL_RESULT_LIMIT
+        assert result.endswith("…[truncated]")
+    else:
+        assert _KEPT_RESULT_HEADER not in result

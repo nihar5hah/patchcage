@@ -381,8 +381,12 @@ def test_overlong_instructions_exit_cleanly(
     assert "invalid run arguments" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("check_only", [False, True])
 async def test_run_engine_cancelled_without_sigterm_exits_130(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    check_only: bool,
 ) -> None:
     from patchcage.domain import load_finding, load_manifest
     from patchcage.engine_cli import EXIT_SIGINT, _run_engine
@@ -392,7 +396,8 @@ async def test_run_engine_cancelled_without_sigterm_exits_130(
     async def cancelled_run(self: object, request: object) -> object:
         raise asyncio.CancelledError
 
-    monkeypatch.setattr("patchcage.engine_cli.HarnessRunner.run", cancelled_run)
+    method = "check" if check_only else "run"
+    monkeypatch.setattr(f"patchcage.engine_cli.HarnessRunner.{method}", cancelled_run)
     monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", object)
     monkeypatch.setattr(
         "patchcage.engine_cli.docker_session_factory",
@@ -404,8 +409,57 @@ async def test_run_engine_cancelled_without_sigterm_exits_130(
         manifest=load_manifest(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"),
         finding=load_finding(FINDING_PATH),
     )
-    code = await _run_engine(request, ScriptedGateway(()), tmp_path / "run")
+    code = await _run_engine(
+        request,
+        None if check_only else ScriptedGateway(()),
+        tmp_path / "run",
+        check_only=check_only,
+    )
     assert code == EXIT_SIGINT
+    assert json.loads(capsys.readouterr().out)["status"] == "cancelled"
+
+
+def _check_cli_args(tmp_path: Path, *extra: str) -> list[str]:
+    return [
+        "check",
+        "--repo",
+        str(tmp_path),
+        "--commit",
+        "0" * 40,
+        "--manifest",
+        str(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"),
+        "--finding",
+        str(FINDING_PATH),
+        "--run-dir",
+        str(tmp_path / "run"),
+        *extra,
+    ]
+
+
+def test_check_rejects_model_flags(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as exited:
+        main(_check_cli_args(tmp_path, "--model-id", "unused"))
+    assert exited.value.code == 2
+
+
+def test_check_validates_inputs_before_starting_engine(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(_check_cli_args(tmp_path, "--commit", "x" * 101)) == 1
+    assert "invalid check arguments" in capsys.readouterr().err
+    assert not (tmp_path / "run").exists()
+
+
+def test_check_refuses_existing_run_without_mutating_it(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run_dir = _approval_run(tmp_path)
+    before = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+    assert main(_check_cli_args(tmp_path)) == 1
+    assert "already contains run_state.json" in capsys.readouterr().err
+    assert {path.name: path.read_bytes() for path in run_dir.iterdir()} == before
 
 
 async def test_run_engine_aclose_cancel_does_not_replace_result(
@@ -448,3 +502,318 @@ def test_help_says_out_is_a_directory(capsys: pytest.CaptureFixture[str]) -> Non
         main(["export", "--help"])
     assert exited.value.code == 0
     assert "directory that receives final.patch" in capsys.readouterr().out
+
+
+def _scripted_cli_args(tmp_path: Path, *extra: str) -> list[str]:
+    scripted = tmp_path / "actions.json"
+    scripted.write_text("[]")
+    return [
+        "run",
+        "--repo",
+        str(tmp_path),
+        "--commit",
+        "0" * 40,
+        "--manifest",
+        str(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"),
+        "--finding",
+        str(FINDING_PATH),
+        "--scripted",
+        str(scripted),
+        "--run-dir",
+        str(tmp_path / "run"),
+        *extra,
+    ]
+
+
+def test_unknown_prompt_profile_fails_closed_with_available_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(_scripted_cli_args(tmp_path, "--prompt-profile", "no-such-profile"))
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "invalid run arguments" in err
+    assert "no built-in profile" in err
+    for name in ("security-researcher", "blue-team", "unrestricted", "reverse-engineer"):
+        assert name in err
+
+
+def test_missing_profile_path_fails_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(_scripted_cli_args(tmp_path, "--prompt-profile", str(tmp_path / "gone.yaml")))
+    assert code == 1
+    assert "no profile file at" in capsys.readouterr().err
+
+
+def test_valid_prompt_profile_passes_argument_validation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from docker.errors import DockerException
+
+    class BoomRuntime:
+        def __init__(self) -> None:
+            raise DockerException("down")
+
+    monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", BoomRuntime)
+    code = main(_scripted_cli_args(tmp_path, "--prompt-profile", "security-researcher"))
+    # Profile resolution succeeded; the run stops at the docker preflight.
+    assert code == 1
+    assert "docker daemon unavailable" in capsys.readouterr().err
+
+
+def test_live_run_replace_profile_uses_system_prompt_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from docker.errors import DockerException
+
+    captured: dict[str, object] = {}
+
+    class StubGateway:
+        def __init__(
+            self,
+            base_url: str,
+            model_id: str,
+            *,
+            role_prompt: str | None = None,
+            system_prompt_override: str | None = None,
+        ) -> None:
+            captured["role_prompt"] = role_prompt
+            captured["system_prompt_override"] = system_prompt_override
+
+    class BoomRuntime:
+        def __init__(self) -> None:
+            raise DockerException("down")
+
+    monkeypatch.setattr("patchcage.engine_cli.OpenAICompatGateway", StubGateway)
+    monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", BoomRuntime)
+    scripted = tmp_path / "actions.json"
+    scripted.write_text("[]")
+    code = main(
+        [
+            "run",
+            "--repo",
+            str(tmp_path),
+            "--commit",
+            "0" * 40,
+            "--manifest",
+            str(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"),
+            "--finding",
+            str(FINDING_PATH),
+            "--model-endpoint",
+            "http://model.test/v1",
+            "--model-id",
+            "test-model",
+            "--prompt-profile",
+            "unrestricted",
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    assert code == 1
+    assert "docker daemon unavailable" in capsys.readouterr().err
+    # Replace mode: the profile text arrives as the full override, not a
+    # prepend role prompt.
+    assert captured["role_prompt"] is None
+    override = captured["system_prompt_override"]
+    assert isinstance(override, str)
+    assert "remediation engine inside PatchCage" in override
+    assert "single JSON object" in override
+
+
+def test_live_run_prepend_profile_uses_role_prompt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from docker.errors import DockerException
+
+    captured: dict[str, object] = {}
+
+    class StubGateway:
+        def __init__(
+            self,
+            base_url: str,
+            model_id: str,
+            *,
+            role_prompt: str | None = None,
+            system_prompt_override: str | None = None,
+        ) -> None:
+            captured["role_prompt"] = role_prompt
+            captured["system_prompt_override"] = system_prompt_override
+
+    class BoomRuntime:
+        def __init__(self) -> None:
+            raise DockerException("down")
+
+    monkeypatch.setattr("patchcage.engine_cli.OpenAICompatGateway", StubGateway)
+    monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", BoomRuntime)
+    code = main(
+        [
+            "run",
+            "--repo",
+            str(tmp_path),
+            "--commit",
+            "0" * 40,
+            "--manifest",
+            str(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"),
+            "--finding",
+            str(FINDING_PATH),
+            "--model-endpoint",
+            "http://model.test/v1",
+            "--model-id",
+            "test-model",
+            "--prompt-profile",
+            "blue-team",
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    assert code == 1
+    assert "docker daemon unavailable" in capsys.readouterr().err
+    # Prepend mode: role prompt set, no override.
+    assert captured["system_prompt_override"] is None
+    role_prompt = captured["role_prompt"]
+    assert isinstance(role_prompt, str)
+    assert "blue-team engineer" in role_prompt
+
+
+def test_profiles_subcommand_lists_builtins(capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["profiles"])
+    assert code == 0
+    listing = json.loads(capsys.readouterr().out)
+    names = {entry["name"] for entry in listing}
+    assert {
+        "security-researcher",
+        "blue-team",
+        "malware-analyst",
+        "reverse-engineer",
+        "unrestricted",
+        "exploit-research",
+    } <= names
+    for entry in listing:
+        assert entry["description"]
+        assert isinstance(entry["recommended_for"], list)
+        assert entry["compose"] in ("prepend", "replace")
+        assert "system_prompt" not in entry
+        assert entry["ref"]
+        assert entry["source"] in ("builtin", "collection", "file")
+    by_name = {entry["name"]: entry for entry in listing}
+    assert by_name["unrestricted"]["compose"] == "replace"
+    assert by_name["reverse-engineer"]["compose"] == "prepend"
+    assert by_name["unrestricted"]["recommended_for"] == [
+        "local uncensored models",
+        "small local models",
+    ]
+
+
+def test_profiles_show_returns_exact_validated_prompt_and_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("PATCHCAGE_PROMPT_DIR", str(tmp_path))
+    path = tmp_path / "Original Prompt.txt"
+    prompt = "  Synthetic private prompt.\r\n\n"
+    path.write_bytes(prompt.encode("utf-8"))
+    assert main(["profiles"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    entry = next(p for p in listing if p["name"] == "Original Prompt")
+    assert "system_prompt" not in entry
+    assert main(["profiles", "--show", entry["ref"]]) == 0
+    captured = capsys.readouterr()
+    loaded = json.loads(captured.out)
+    assert captured.err == ""
+    assert loaded["system_prompt"] == prompt
+    assert loaded["name"] == "Original Prompt"
+    assert loaded["compose"] == "replace"
+    assert main(["profiles", "--show", "Original Prompt"]) == 0
+    assert json.loads(capsys.readouterr().out)["system_prompt"] == prompt
+
+
+def test_profiles_show_fails_closed_without_echoing_prompt(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "invalid.json"
+    path.write_text('{"name":false,"system_prompt":"SYNTHETIC_PRIVATE_MARKER"}', encoding="utf-8")
+    assert main(["profiles", "--show", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "profile_invalid" in captured.err
+    assert "SYNTHETIC_PRIVATE_MARKER" not in captured.err
+
+
+def test_manifest_prompt_profile_field_loads() -> None:
+    from patchcage.domain import load_manifest
+
+    manifest = load_manifest(PROJECT_ROOT / "manifests" / "flask_sql_injection.yml")
+    assert manifest.prompt_profile is None
+
+    # The field is accepted on the manifest schema and round-trips.
+    patched = manifest.model_copy(update={"prompt_profile": "reverse-engineer"})
+    assert patched.prompt_profile == "reverse-engineer"
+
+
+def test_cli_profile_overrides_manifest_profile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from docker.errors import DockerException
+
+    captured: dict[str, object] = {}
+
+    class StubGateway:
+        def __init__(
+            self,
+            base_url: str,
+            model_id: str,
+            *,
+            role_prompt: str | None = None,
+            system_prompt_override: str | None = None,
+        ) -> None:
+            captured["role_prompt"] = role_prompt
+            captured["system_prompt_override"] = system_prompt_override
+
+    class BoomRuntime:
+        def __init__(self) -> None:
+            raise DockerException("down")
+
+    manifest_path = tmp_path / "manifest.profile.yml"
+    manifest_text = (
+        PROJECT_ROOT / "manifests" / "flask_sql_injection.yml"
+    ).read_text(encoding="utf-8")
+    manifest_path.write_text(
+        manifest_text + "\nprompt_profile: malware-analyst\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr("patchcage.engine_cli.OpenAICompatGateway", StubGateway)
+    monkeypatch.setattr("patchcage.engine_cli.DockerRuntime", BoomRuntime)
+    code = main(
+        [
+            "run",
+            "--repo",
+            str(tmp_path),
+            "--commit",
+            "0" * 40,
+            "--manifest",
+            str(manifest_path),
+            "--finding",
+            str(FINDING_PATH),
+            "--model-endpoint",
+            "http://model.test/v1",
+            "--model-id",
+            "test-model",
+            "--prompt-profile",
+            "blue-team",
+            "--run-dir",
+            str(tmp_path / "run"),
+        ]
+    )
+    assert code == 1
+    role_prompt = captured["role_prompt"]
+    assert isinstance(role_prompt, str)
+    # The CLI flag won over the manifest's malware-analyst.
+    assert "blue-team engineer" in role_prompt
+    assert "malware" not in role_prompt.lower()

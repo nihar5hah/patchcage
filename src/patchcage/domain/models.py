@@ -42,6 +42,7 @@ class RunPhase(StrEnum):
     PREFLIGHT_VALIDATED = "preflight_validated"
     SNAPSHOT_READY = "snapshot_ready"
     BASELINE_VERIFIED = "baseline_verified"
+    CHECK_PASSED = "check_passed"
     INVESTIGATING = "investigating"
     FINDING_CONFIRMED = "finding_confirmed"
     PATCH_ENABLED = "patch_enabled"
@@ -126,6 +127,10 @@ class CheckResult(StrictModel):
     duration_ms: int = Field(ge=0)
     summary: str = Field(min_length=1, max_length=2_000)
     artifact_id: str | None = None
+    stage: Literal["baseline", "working", "clean_replay"] | None = None
+    attempt: int | None = Field(default=None, gt=0)
+    expectation: CheckExpectation | None = None
+    expectation_met: bool | None = None
 
 
 class CommandSpec(StrictModel):
@@ -202,6 +207,9 @@ class ProjectManifest(StrictModel):
     scope: ScopeSpec
     checks: CheckSet
     limits: RunLimits = Field(default_factory=RunLimits)
+    # Built-in profile name or path to a custom profile YAML/JSON.
+    # --prompt-profile on the engine CLI overrides this field.
+    prompt_profile: str | None = Field(default=None, max_length=500)
 
 
 class RunEvent(StrictModel):

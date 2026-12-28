@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import Mock
 
 import pytest
 
-from patchcage.domain import Finding, FindingSource, ProjectManifest
+from patchcage.domain import CheckResult, CheckStatus, Finding, FindingSource, ProjectManifest
 from patchcage.harness.docker_session import DockerWorkspaceSession
 from patchcage.sandbox.docker_runtime import Sandbox
 from patchcage.snapshot import SnapshotArtifact
@@ -72,6 +73,50 @@ class FakeRuntime:
 
     def cleanup(self, sandbox: Sandbox) -> None:
         self.cleaned.append(sandbox)
+
+
+@pytest.mark.parametrize("name", ["compile", "scanner", "security", "unit"])
+@pytest.mark.parametrize(
+    ("timeout", "setup_seconds", "expected"),
+    [(0.25, 0.0, 0.25), (0.25, 0.125, 0.125), (0.25, 0.5, 0.0), (5.0, 0.125, 1.0)],
+)
+def test_host_check_caps_process_timeout_by_remaining_run_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    timeout: float,
+    setup_seconds: float,
+    expected: float,
+) -> None:
+    now = 0.0
+    check = Mock(id="check-container")
+
+    class CheckRuntime(FakeRuntime):
+        def create_check_container(self, sandbox: Sandbox) -> Mock:
+            nonlocal now
+            assert sandbox is self.sandbox
+            now += setup_seconds
+            return check
+
+    runtime = CheckRuntime()
+    result = CheckResult(
+        name=name, status=CheckStatus.PASSED, exit_code=0, duration_ms=1, summary="fixture"
+    )
+    command = Mock(return_value=result)
+    monkeypatch.setattr("patchcage.sandbox.check_runner.monotonic", lambda: now)
+    monkeypatch.setattr("patchcage.sandbox.check_runner.run_local_command", command)
+    session = DockerWorkspaceSession(
+        runtime=runtime,  # type: ignore[arg-type]
+        image="patchcage/python-demo:dev",
+        snapshot=_snapshot(),
+        manifest=_manifest(),
+        finding=_finding(),
+    )
+    session._sandbox = runtime.sandbox
+
+    assert session.run_host_check(name, timeout_seconds=timeout) is result
+    assert command.call_args.kwargs["timeout_seconds"] == pytest.approx(expected)
+    assert command.call_args.kwargs["name"] == name
+    check.remove.assert_called_once_with(force=True)
 
 
 class BoomMCP:

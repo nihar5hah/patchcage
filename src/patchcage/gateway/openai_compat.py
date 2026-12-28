@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 
 import httpx
 from pydantic import ValidationError
@@ -21,7 +22,7 @@ from patchcage.harness.context import AgentContext
 
 DEFAULT_API_KEY_ENV = "PATCHCAGE_MODEL_API_KEY"
 DEFAULT_HTTP_HEADERS_ENV = "PATCHCAGE_MODEL_HTTP_HEADERS"
-MAX_ACTION_TOKENS = 1_200
+MAX_ACTION_TOKENS = 4_096
 MAX_RESPONSE_BYTES = 1_000_000
 _ERROR_BODY_CAP = 4_096
 _RESPONSE_FORMAT_HINTS = ("response_format", "json_object")
@@ -97,6 +98,31 @@ def _render_context(context: AgentContext) -> str:
     )
 
 
+def compose_system_prompt(role_prompt: str | None) -> str:
+    """Role context first, action contract last — the contract dominates.
+
+    A prompt profile frames the model's role; it can never remove or weaken
+    the JSON envelope rules, because those are what the host loop parses.
+    """
+    if not role_prompt or not role_prompt.strip():
+        return _SYSTEM_PROMPT
+    return f"{role_prompt.strip()}\n\n{_SYSTEM_PROMPT}"
+
+
+def render_system_prompt(
+    role_prompt: str | None, override: str | None = None
+) -> str:
+    """Final system prompt. `override` wins verbatim; else compose.
+
+    A `replace`-mode profile becomes the system prompt from the next model
+    turn, byte-for-byte — the profile is then solely responsible for the
+    action envelope the host parses.
+    """
+    if override is not None and override.strip():
+        return override
+    return compose_system_prompt(role_prompt)
+
+
 class OpenAICompatGateway:
     """Drives an OpenAI-compatible chat endpoint under a strict JSON envelope."""
 
@@ -109,15 +135,20 @@ class OpenAICompatGateway:
         timeout_seconds: float = 60.0,
         max_tokens: int = MAX_ACTION_TOKENS,
         client: httpx.AsyncClient | None = None,
+        role_prompt: str | None = None,
+        system_prompt_override: str | None = None,
     ) -> None:
         if not base_url.strip():
             raise ValueError("base_url must be non-empty")
         if not model_id.strip():
             raise ValueError("model_id must be non-empty")
+        if system_prompt_override is not None and not system_prompt_override.strip():
+            raise ValueError("system_prompt_override must be non-empty when provided")
         self._base_url = base_url.rstrip("/")
         self._model_id = model_id
         self._api_key_env = api_key_env
         self._max_tokens = max_tokens
+        self._system_prompt = render_system_prompt(role_prompt, system_prompt_override)
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds))
 
@@ -143,15 +174,15 @@ class OpenAICompatGateway:
                 status = response.status_code
         except ValueError:
             return ModelHealth(ok=False, detail="invalid extra headers")
-        except (httpx.HTTPError, httpx.InvalidURL):
-            return ModelHealth(ok=False, detail=f"endpoint unreachable: {self._base_url}")
+        except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError):
+            return ModelHealth(ok=False, detail="endpoint unreachable")
         if status >= 400:
             return ModelHealth(ok=False, detail=f"endpoint returned HTTP {status}")
         return ModelHealth(ok=True)
 
     async def next_action(self, context: AgentContext) -> AgentAction:
         messages: list[dict[str, str]] = [
-            {"role": "system", "content": _SYSTEM_PROMPT},
+            {"role": "system", "content": self._system_prompt},
             {"role": "user", "content": _render_context(context)},
         ]
         last_reason = "no reply"
@@ -160,7 +191,14 @@ class OpenAICompatGateway:
             try:
                 return AGENT_ACTION_ADAPTER.validate_python(json.loads(content))
             except (json.JSONDecodeError, ValidationError) as exc:
-                last_reason = str(exc)[:500]
+                # ValidationError text includes model-supplied values. Keep the
+                # rejection safe to persist without exposing output or prompts.
+                last_reason = (
+                    f"invalid JSON at line {exc.lineno}, column {exc.colno}"
+                    if isinstance(exc, json.JSONDecodeError)
+                    else "action JSON did not match the schema: "
+                    + ", ".join(error["type"] for error in exc.errors(include_input=False))[:300]
+                )
                 if attempt == 0:
                     messages.append({"role": "assistant", "content": content})
                     messages.append({"role": "user", "content": _RETRY_MESSAGE})
@@ -175,6 +213,13 @@ class OpenAICompatGateway:
             "temperature": 0,
             "max_tokens": self._max_tokens,
         }
+        if self._model_id == "glm-5.3-flash" and self._base_url in {
+            "https://opencode.ai/zen/go/v1",
+            "https://opencode.ai/inference/go/v1",
+        }:
+            # pi's OpenAI compat maps this model's supported low level to this
+            # field. Reasoning shares max_tokens with the action; off is unsupported.
+            payload["reasoning_effort"] = "low"
         if json_object:
             payload["response_format"] = {"type": "json_object"}
         try:
@@ -196,7 +241,7 @@ class OpenAICompatGateway:
         except ValueError as exc:
             raise ModelUnavailable("PATCHCAGE_MODEL_HTTP_HEADERS must be a JSON object") from exc
         except httpx.TimeoutException as exc:
-            raise ModelUnavailable(f"model endpoint timed out: {self._base_url}") from exc
+            raise ModelUnavailable("model endpoint timed out") from exc
         except httpx.HTTPStatusError as exc:
             if (
                 json_object
@@ -207,10 +252,27 @@ class OpenAICompatGateway:
             raise ModelUnavailable(
                 f"model endpoint returned HTTP {exc.response.status_code}"
             ) from exc
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise ModelUnavailable(f"model endpoint unreachable: {self._base_url}") from exc
+        except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError) as exc:
+            raise ModelUnavailable("model endpoint unreachable") from exc
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            data = response.json()
+            choice = data["choices"][0]
+            if isinstance(choice, dict) and choice.get("finish_reason") == "length":
+                usage = data.get("usage")
+                details = (
+                    usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+                )
+                reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+                reasoning_detail = (
+                    f", reasoning_tokens={reasoning}"
+                    if type(reasoning) is int and 0 <= reasoning <= self._max_tokens
+                    else ""
+                )
+                raise InvalidModelOutput(
+                    "endpoint reached its output token limit "
+                    f"(max_tokens={self._max_tokens}{reasoning_detail})"
+                )
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise InvalidModelOutput("endpoint response had no message content") from exc
         if not isinstance(content, str) or not content.strip():

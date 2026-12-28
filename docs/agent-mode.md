@@ -61,10 +61,10 @@ invoke it; only the user can.
 - Concurrent `/sandbox` is refused. Run dir: `<repo>/.patchcage/runs/<id>`.
   Esc, quit, and signals SIGINT the engine; cancelled is not an error. Esc
   also cancels export.
-- `awaiting_approval` → hash-checked candidate preview in `less`, then
-  **Discard** (default) / **Export reviewed patch**. Export runs
-  `patchcage-engine export --run <dir> --out <repo>/.patchcage/exports/<id> --expected-sha256 <reviewed-digest>`.
-  Discard writes nothing and keeps the run dir. `final.patch` is never written
-  without that approval.
+- On `awaiting_approval`, the TUI checks the candidate SHA-256 and automatically
+  runs `patchcage-engine export --run <dir> --out <repo>/.patchcage/exports/<id> --expected-sha256 <verified-digest>`.
+  Export writes `final.patch` and `evidence.json`; it never applies the patch
+  to the source repository. Engine `run` still stops at `awaiting_approval`;
+  export remains a separate invocation.
 - Docker down: the engine's `docker daemon unavailable` stderr is shown with a
   hint. The unsandboxed agent does **not** take over the task.

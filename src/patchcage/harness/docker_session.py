@@ -112,11 +112,12 @@ class DockerWorkspaceSession:
             raise RuntimeError("session is not open")
         return await self._mcp.call(tool, arguments)
 
-    def run_host_check(self, name: str) -> CheckResult:
+    def run_host_check(self, name: str, *, timeout_seconds: float) -> CheckResult:
         if self._sandbox is None:
             raise RuntimeError("session is not open")
         return run_named_check(
-            self._sandbox, name, self._manifest, allow_security=True, runtime=self._runtime
+            self._sandbox, name, self._manifest, allow_security=True, runtime=self._runtime,
+            timeout_seconds=timeout_seconds,
         )
 
 

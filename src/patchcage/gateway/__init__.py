@@ -7,7 +7,11 @@ from patchcage.gateway.base import (
     ModelHealth,
     ModelUnavailable,
 )
-from patchcage.gateway.openai_compat import OpenAICompatGateway
+from patchcage.gateway.openai_compat import (
+    OpenAICompatGateway,
+    compose_system_prompt,
+    render_system_prompt,
+)
 from patchcage.gateway.scripted import ScriptedGateway, ScriptExhaustedError
 
 __all__ = [
@@ -19,4 +23,6 @@ __all__ = [
     "OpenAICompatGateway",
     "ScriptExhaustedError",
     "ScriptedGateway",
+    "compose_system_prompt",
+    "render_system_prompt",
 ]

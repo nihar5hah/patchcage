@@ -36,7 +36,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-patchcage = ["py.typed"]
+patchcage = ["py.typed", "profiles/*.yaml", "data/*.json"]
 patchcage_workspace = ["py.typed"]
 
 [tool.pytest.ini_options]

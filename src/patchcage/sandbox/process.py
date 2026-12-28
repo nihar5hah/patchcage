@@ -18,7 +18,7 @@ def run_local_command(
     argv: Sequence[str],
     *,
     name: str,
-    timeout_seconds: int,
+    timeout_seconds: float,
     cwd: Path | str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> CheckResult:
@@ -67,7 +67,7 @@ def run_local_command(
                     break
         if failure is None:
             try:
-                process.wait(timeout=max(0.01, timeout_seconds - (time.monotonic() - started)))
+                process.wait(timeout=max(0.0, timeout_seconds - (time.monotonic() - started)))
             except subprocess.TimeoutExpired:
                 failure = f"{name} exceeded {timeout_seconds}s"
     finally:

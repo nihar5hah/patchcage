@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 64" width="250" height="64" fill="none" role="img" aria-label="PatchCage">
+  <g transform="translate(16 12) scale(1.6667)">
+    <path
+      d="M12 2.5L19.5 5.4V11.8C19.5 16.3 16.4 19.6 12 21.3C7.6 19.6 4.5 16.3 4.5 11.8V5.4L12 2.5Z"
+      stroke="#111114"
+      stroke-width="1.75"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M8.1 10.2H15.9M8.1 13.8H15.9M12 7.2V16.8"
+      stroke="#111114"
+      stroke-width="1.35"
+      stroke-linecap="round"
+      opacity="0.72"
+    />
+    <circle cx="12" cy="12" r="1.9" fill="#111114"/>
+  </g>
+  <text
+    x="68"
+    y="43"
+    fill="#111114"
+    font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
+    font-size="33"
+    font-weight="600"
+    letter-spacing="-0.025em"
+  >PatchCage</text>
+</svg>

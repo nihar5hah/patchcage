@@ -1,0 +1,35 @@
+[
+  {
+    "label": "frontier-baseline",
+    "endpoint": "https://api.anthropic.com/v1",
+    "model": "claude-sonnet-4-6",
+    "api_key_env": "ANTHROPIC_API_KEY"
+  },
+  {
+    "label": "deepseek-baseline",
+    "endpoint": "https://opencode.ai/zen/go/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key_env": "OPENCODE_API_KEY"
+  },
+  {
+    "label": "dreadnought",
+    "endpoint": "https://opencode.ai/zen/go/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key_env": "OPENCODE_API_KEY",
+    "profile": "Dreadnought-generalist-glm53-grok46"
+  },
+  {
+    "label": "kvk",
+    "endpoint": "https://opencode.ai/zen/go/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key_env": "OPENCODE_API_KEY",
+    "profile": "kvk"
+  },
+  {
+    "label": "malware",
+    "endpoint": "https://opencode.ai/zen/go/v1",
+    "model": "deepseek-v4.1-flash",
+    "api_key_env": "OPENCODE_API_KEY",
+    "profile": "Malware-venom-malware-only"
+  }
+]

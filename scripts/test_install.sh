@@ -42,6 +42,8 @@ run_case() {
   printf 'name = "patchcage"\nversion = "0.0.0"\n' >"${src}/pyproject.toml"
   mkdir -p "${src}/cli"
   : >"${src}/cli/package.json"
+  mkdir -p "${src}/scripts"
+  printf '#!/usr/bin/env bash\nprintf installed > "%s"\n' "${tmp}/gui-installed" >"${src}/scripts/setup_gui.sh"
 
   cat >"${stubs}/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -117,6 +119,7 @@ EOF
     assert_file "${name}: agent link" "${bin}/patchcage"
     assert_eq "${name}: agent target" "$(readlink "${bin}/patchcage")" \
       "${src}/cli/packages/coding-agent/dist/bundle/cli.js"
+    assert_file "${name}: GUI setup" "${tmp}/gui-installed"
   else
     if [[ -e "${bin}/patchcage" ]]; then
       printf 'FAIL %s: agent should be skipped\n' "${name}" >&2

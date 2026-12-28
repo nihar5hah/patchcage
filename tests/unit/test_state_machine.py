@@ -39,6 +39,26 @@ def test_verification_can_enter_bounded_repair_path() -> None:
     assert transition(RunPhase.REPAIRING, RunPhase.PATCH_VALIDATING) is RunPhase.PATCH_VALIDATING
 
 
+@pytest.mark.parametrize(
+    "phase",
+    [
+        RunPhase.CREATED,
+        RunPhase.PREFLIGHT_VALIDATED,
+        RunPhase.SNAPSHOT_READY,
+        RunPhase.BASELINE_VERIFIED,
+        RunPhase.INVESTIGATING,
+        RunPhase.FINDING_CONFIRMED,
+        RunPhase.PATCH_ENABLED,
+        RunPhase.PATCH_VALIDATING,
+        RunPhase.WORKING_VERIFICATION,
+        RunPhase.REPAIRING,
+        RunPhase.CLEAN_REPLAY_VERIFIED,
+    ],
+)
+def test_run_budget_can_stop_each_active_phase(phase: RunPhase) -> None:
+    assert transition(phase, RunPhase.BUDGET_EXHAUSTED) is RunPhase.BUDGET_EXHAUSTED
+
+
 def test_sandbox_error_is_reachable_from_live_phases() -> None:
     for phase in (
         RunPhase.BASELINE_VERIFIED,
@@ -70,6 +90,14 @@ def test_baseline_can_reject_irreproducible_finding() -> None:
         transition(RunPhase.SNAPSHOT_READY, RunPhase.FINDING_NOT_REPRODUCIBLE)
         is RunPhase.FINDING_NOT_REPRODUCIBLE
     )
+
+
+def test_check_passed_is_terminal_and_cannot_enter_remediation_or_export() -> None:
+    assert transition(RunPhase.BASELINE_VERIFIED, RunPhase.CHECK_PASSED) is RunPhase.CHECK_PASSED
+    assert is_terminal(RunPhase.CHECK_PASSED)
+    assert allowed_transitions(RunPhase.CHECK_PASSED) == frozenset()
+    with pytest.raises(InvalidTransition):
+        transition(RunPhase.SNAPSHOT_READY, RunPhase.CHECK_PASSED)
 
 
 def test_clean_replay_failure_originates_from_working_verification() -> None:

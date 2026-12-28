@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from time import monotonic
+
 from patchcage.domain import CheckResult, CommandSpec, ProjectManifest
 from patchcage.sandbox.docker_runtime import DockerRuntime, Sandbox
 from patchcage.sandbox.process import run_local_command
@@ -28,7 +30,9 @@ def run_named_check(
     *,
     allow_security: bool = False,
     runtime: DockerRuntime | None = None,
+    timeout_seconds: float | None = None,
 ) -> CheckResult:
+    started = monotonic()
     if name == "security" and not allow_security:
         raise PermissionError("DENY_UNKNOWN_CHECK")
     if name not in HOST_CHECK_NAMES:
@@ -57,7 +61,11 @@ def run_named_check(
         return run_local_command(
             argv,
             name=name,
-            timeout_seconds=spec.timeout_seconds,
+            timeout_seconds=(
+                spec.timeout_seconds
+                if timeout_seconds is None
+                else min(spec.timeout_seconds, max(0.0, timeout_seconds - (monotonic() - started)))
+            ),
             env=None,
         )
     finally:

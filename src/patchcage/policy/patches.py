@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,18 +59,41 @@ class PatchMetadata:
     deleted_lines: int
 
 
+_GIT_LOCATION_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+)
+
+
 def _git_patch_metadata(diff: str, *args: str, cwd: Path | None) -> bytes:
-    try:
-        completed = subprocess.run(
-            ["git", "apply", *args],
-            cwd=cwd,
-            input=diff.encode(),
-            check=True,
-            capture_output=True,
-        )
-    except (FileNotFoundError, subprocess.CalledProcessError) as error:
-        detail = getattr(error, "stderr", b"").decode(errors="replace").strip()
-        raise PatchPolicyError("INVALID_PATCH", detail or str(error)) from error
+    """Read patch metadata with ``git apply``, independent of the caller's directory.
+
+    Inside a repository, ``git apply`` resolves patch paths relative to the
+    current subdirectory and skips paths outside it. Policy must not depend on
+    where the host process was started, so without an explicit ``cwd`` the
+    command runs in an empty directory with repository discovery disabled.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV}
+    with tempfile.TemporaryDirectory(prefix="patchcage-apply-") as scratch:
+        run_dir = cwd if cwd is not None else Path(scratch)
+        if cwd is None:
+            env["GIT_CEILING_DIRECTORIES"] = str(Path(scratch).resolve().parent)
+        try:
+            completed = subprocess.run(
+                ["git", "apply", *args],
+                cwd=run_dir,
+                env=env,
+                input=diff.encode(),
+                check=True,
+                capture_output=True,
+            )
+        except (FileNotFoundError, subprocess.CalledProcessError) as error:
+            detail = getattr(error, "stderr", b"").decode(errors="replace").strip()
+            raise PatchPolicyError("INVALID_PATCH", detail or str(error)) from error
     return completed.stdout
 
 

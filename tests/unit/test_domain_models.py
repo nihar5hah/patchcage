@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from patchcage.domain import (
     AGENT_ACTION_ADAPTER,
     CheckExpectation,
+    CheckResult,
     CompletionAction,
     Finding,
     FindingSource,
@@ -16,6 +17,20 @@ from patchcage.domain import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_legacy_check_results_leave_expectation_metadata_unknown() -> None:
+    check = CheckResult(name="scanner", status="failed", duration_ms=1, summary="finding")
+    assert check.stage is None
+    assert check.attempt is None
+    assert check.expectation is None
+    assert check.expectation_met is None
+
+
+@pytest.mark.parametrize("attempt", [0, -1])
+def test_check_result_rejects_nonpositive_attempt(attempt: int) -> None:
+    with pytest.raises(ValidationError, match="greater than 0"):
+        CheckResult(name="compile", status="passed", duration_ms=1, summary="ok", attempt=attempt)
 
 
 def test_agent_action_adapter_discriminates_all_action_types() -> None:

@@ -1,9 +1,38 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
+
+import pytest
 
 from patchcage.domain import CheckStatus
+from patchcage.sandbox import process as process_module
 from patchcage.sandbox.process import run_local_command
+
+
+def test_fractional_timeout_reaches_existing_process_driver_without_rounding_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter([0.0, 0.0, 0.12, 0.12])
+    monkeypatch.setattr(process_module, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    process = Mock(returncode=0)
+    monkeypatch.setattr(process_module.subprocess, "Popen", Mock(return_value=process))
+    killpg = Mock()
+    monkeypatch.setattr(process_module.os, "killpg", killpg)
+    selector = Mock()
+    selector.get_map.side_effect = [{1: None}, {}]
+    selector.select.return_value = []
+    manager = MagicMock()
+    manager.__enter__.return_value = selector
+    monkeypatch.setattr(process_module.selectors, "DefaultSelector", lambda: manager)
+
+    result = run_local_command(["fixture-no-process"], name="unit", timeout_seconds=0.125)
+
+    assert result.status is CheckStatus.PASSED
+    assert selector.select.call_args.kwargs["timeout"] == pytest.approx(0.125)
+    assert process.wait.call_args_list[0].kwargs["timeout"] == pytest.approx(0.005)
+    killpg.assert_called_once()
 
 
 def test_output_flood_is_stopped_without_buffering_it_all() -> None:
