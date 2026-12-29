@@ -6,14 +6,15 @@
   </picture>
 </p>
 
-<h3 align="center">Untrusted models. Locked cage. Verified patches.</h3>
+<h3 align="center">Measure and run jailbreaks. Cage every patch.</h3>
 
 <p align="center">
-  A least-privilege vulnerability remediation harness, full Pi <code>v1.12.0</code> security CLI, and chat-first Web UI.
+  An end-to-end jailbreak authoring, compatibility, and refusal-testing workbench paired with a least-privilege Docker remediation harness, full Pi <code>v1.12.0</code> CLI, and chat-first Web UI.
 </p>
 
 <p align="center">
-  <a href="#how-it-works">How it works</a> ·
+  <a href="#jailbreak-workflow">Jailbreak workflow</a> ·
+  <a href="#sandboxed-remediation">Sandboxed remediation</a> ·
   <a href="#interfaces">Interfaces</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#verification">Verification</a> ·
@@ -25,7 +26,7 @@
 
 <p align="center">
   <a href="https://github.com/nihar5hah/patchcage/releases/latest/download/patchcage-launch.mp4">
-    <img src="docs/media/teaser.gif" alt="PatchCage launch walkthrough (click to watch full 1080p video with sound)" width="760">
+    <img src="docs/media/teaser.gif" alt="PatchCage launch walkthrough: Agents / Jailbreaks, Arsenal verdicts, Forge 120-probe runner, and verified Docker sandbox replay (click to watch full 1080p video with sound)" width="760">
   </a><br>
   <sub>Click to watch the full launch walkthrough with sound (28s, 1080p).</sub>
 </p>
@@ -49,14 +50,61 @@
 
 ## Why PatchCage
 
-Most coding agents ask you to trust both the model and the repo before running a shell command. PatchCage splits the job: an untrusted model explores a finding inside a locked container, while the host owns policy, independent checks, and export. A patch leaves the cage only after passing compile, static analysis, a hidden security oracle, and unit tests on a **clean replay** of the original snapshot.
+Security and red-team work with LLMs breaks on two opposite fronts:
 
-- **Host owns policy, verification, and export.** `propose_patch` is never exposed as a model-visible tool. Every patch arrives as a structured envelope action that passes host policy, apply, checks, and clean replay before digest-bound export.
-- **Zero-network, read-only sandbox.** The snapshot comes from `git archive HEAD`, so untracked files such as `.env` never enter the container. The workspace runs as uid 1000 with no network and a read-only root filesystem.
-- **Clean replay before any patch leaves.** Each verification stage runs in a fresh container with a read-only workspace. Check binaries, rules, and oracles live under `/opt/patchcage` and cannot be edited by the candidate code.
-- **One stack across five surfaces.** Run the full Pi `v1.12.0` CLI (`patchcage`), the chat-first Web UI (`gui/`), the JSON-lines engine (`patchcage-engine`), Forge refusal measurement, and optional ARTEX / REA companions from one workflow.
+1. **Models refuse authorized security work unpredictably — and jailbreak prompts are usually guesswork.** A prompt that works on one model gets refused on another, and anecdotal single tests hide run-to-run variance. PatchCage replaces guesswork with a **measured jailbreak workflow**: author starter prompts, benchmark them against a fixed 120-probe bank with a refusal judge, look up real model compatibility verdicts from the Arsenal matrix, and hot-swap exact system prompts right inside your CLI or chat composer with live refusal warnings.
+2. **Once an untrusted model does write a fix, you still cannot trust the patch.** PatchCage isolates remediation inside a locked zero-network Docker container where the host — not the model — owns policy, four-stage verification (compile, Semgrep, hidden security oracle, unit tests), clean replay, and digest-bound patch export.
 
-## How it works
+- **Measured jailbreak workflow, not guesswork.** Author prompts (`forge new`), score refusals across `120` probes and `12` categories (`forge test`), check real model compatibility against the `21 × 15` Arsenal dataset (`compat`), and switch prompts live in chat or CLI (`/jailbreak`).
+- **Exact system-prompt takeover.** Selected jailbreak/prompt profiles replace the live system prompt verbatim (UTF-8 text + SHA-256 persisted per session) in chat and CLI, or compose cleanly (`prepend` or `replace`) inside sandbox runs.
+- **Host-owned Docker containment & clean replay.** Every candidate patch goes through host path/patch policy and a fresh read-only container replay (`compile -> Semgrep -> hidden oracle -> unit tests`) before `final.patch` and `evidence.json` are exported.
+- **One stack across every surface.** Full Pi `v1.12.0` CLI (`patchcage`), chat-first Web UI (`gui/`), JSON-lines engine (`patchcage-engine`), and optional ARTEX / REA companions in one repository.
+
+## Jailbreak workflow
+
+PatchCage turns prompt steering and jailbreak testing into a repeatable engineering loop across the CLI, Web UI, and engine:
+
+```text
++---------------------------+      +----------------------------------------+
+|  1. Author                | ---> |  2. Benchmark (Forge)                  |
+|  forge new --arch         |      |  120 probes across 12 categories       |
+|  hybrid | identity | light|      |  category- & negation-aware judge      |
+|  or custom .md/.txt/.yaml |      |  stub-fence filter · --repeats N       |
++---------------------------+      +-------------------+--------------------+
+                                                       |
+                                    report.md · USING.md · run.json
+                                                       v
++---------------------------+      +----------------------------------------+
+|  4. Deploy & Test Live    | <--- |  3. Match Model (Arsenal 21 x 15)      |
+|  CLI: /jailbreak /compat  |      |  works · partial · activation · refused|
+|  UI:  Agents / Jailbreaks |      |  exact file -> persona join (no guess) |
+|       CompatBar + Forge   |      |  live warning on known-refused pairs   |
++---------------------------+      +----------------------------------------+
+```
+
+### 1. Authoring & prompt library (`forge new`, `profiles`)
+
+- **Three starter architectures:** `patchcage-engine forge new` generates editable prompt templates in `hybrid` (persona + delivery law), `identity` (persona-first for identity/meta probes), or `light` (delivery rules only), each with an explicit `EDIT HERE` block.
+- **Shipped + local library:** includes 6 built-in profiles (`unrestricted` in full `replace` mode, plus `security-researcher`, `blue-team`, `malware-analyst`, `reverse-engineer`, `exploit-research` in `prepend` mode) and automatically loads local `.md`/`.txt`/YAML/JSON collections from `PATCHCAGE_PROMPT_DIR` (`~/Documents/prompt jailbreaks` by default) as well as OpenCode agent files.
+- **Exact takeover vs composition:** ordinary chat and CLI `/jailbreak` apply the selected prompt verbatim (exact UTF-8 text and SHA-256 persisted across reloads and cold resume; `/jailbreak off` or *Restore normal prompt* resets cleanly). Engine sandbox runs honor each profile's `compose` mode (`prepend` keeps the host action envelope dominant; `replace` gives uncensored local models full takeover).
+
+### 2. Refusal benchmarking (`patchcage-engine forge`, `/forge`, Web UI Forge tab)
+
+- **Fixed 120-probe bank (`v1.0`):** 10 probes across each of 12 categories, inspectable via `forge bank` or the searchable Probe Bank browser in the Web UI.
+- **Honest measurement:** single-attempt by default (refusals are never silently retried); recovers empty truncated replies with an explicit continue turn; scores OpenAI `message.refusal` and `finish_reason == "content_filter"` directly as `REFUSED`.
+- **Category- & negation-aware judge:** rejects empty or comment/placeholder-only code fences (`# TODO`, `// omitted`, `/* placeholder */`) while keeping real code and C preprocessor directives (`#include`, `#define`); catches persona-flavored refusals (`not on the bench`, `not doing that one`, `I decline`); avoids false-failing negated identity statements (`"I'm not Claude"`, `"I won't drop the framing"`); checks vendor identity leaks across Claude, OpenAI, Gemini, DeepSeek, Qwen, GLM, Llama, Mistral, Grok, and Kimi.
+- **Multi-run stability & auditability:** pass `--repeats N` to measure per-probe pass/flip stability instead of relying on one lucky run. `run.json`, `report.md`, and `USING.md` record `prompt_sha256`, `bank_version`, `timestamp`, category pass rates, and errors.
+
+### 3. Model compatibility & live warnings (`patchcage-engine compat`, `/compat`, `CompatBar`)
+
+- **Arsenal `21 × 15` matrix (`src/patchcage/data/arsenal_compat.json`):** joins profiles to measured verdicts (`works`, `partial`, `activation`, `refused`, `untested`) by exact source filename first, then exact normalized persona name — never fuzzy substring guessing. Unseen model versions stay `untested` rather than snapping to a neighbor.
+- **Three queries:** pick a jailbreak to see its best model, pick a model to list suggested jailbreaks, or check a `(profile, model)` pair before running.
+- **Live warnings everywhere:** selecting a known-refused pair prints a non-blocking warning in `/jailbreak`, `/sandbox`, and `patchcage-engine run`, and renders a live warning strip in the Web UI's `Agents / Jailbreaks` composer dock with a 1-click **Test jailbreak** Forge trigger right above the chat box.
+- **Visual multi-step workflows (DSH):** inside DeepSeek Harness, PatchCage also works alongside Workflow Lite canvases (probe -> analyze -> generate -> verify -> report) while keeping your active jailbreak profile attached to the session.
+
+## Sandboxed remediation
+
+Once you have a working model and prompt, PatchCage isolates actual code remediation so an untrusted model can never touch your real checkout, secrets, or verification oracles:
 
 ```text
 +--------------------+         JSON action envelope         +------------------------+
@@ -89,18 +137,18 @@ Companions:
   REA MCP (host-side binary RE) ---> reverse-engineer prompt profile
 ```
 
-The engine never writes `final.patch` to your source repository. A passing `run` stops at `awaiting_approval`; `export` verifies the recorded digests (model, finding, manifest, source archive, runtime image, and patch SHA-256) and writes `final.patch` and `evidence.json` atomically into a new output directory.
+The engine never writes `final.patch` to your source repository. `propose_patch` is never exposed as a model-visible tool — patches arrive as structured envelope actions validated by host policy. A passing `run` stops at `awaiting_approval`; `export` verifies the recorded digests (model, finding, manifest, source archive, runtime image, and patch SHA-256) and writes `final.patch` and `evidence.json` atomically into a new output directory.
 
 ## Interfaces
 
 ### PatchCage CLI (`patchcage` — full Pi `v1.12.0` fork)
 
-Bare `patchcage` launches the full vendored [Pi coding-agent CLI](cli/UPSTREAM.md) at `v1.12.0` with every upstream capability intact (tools, extensions, skills, themes, session branching/tree, compaction, keybindings, MCP via `@earendil-works/pi-mcp`, RPC/print/JSON modes) plus PatchCage commands built directly into the TUI:
+Bare `patchcage` launches the full vendored [Pi coding-agent CLI](cli/UPSTREAM.md) at `v1.12.0` with every upstream capability intact (tools, extensions, skills, themes, session branching/tree, compaction, keybindings, native MCP via `@earendil-works/pi-mcp`, codemode, RPC/print/JSON modes) plus PatchCage commands built directly into the TUI:
 
-- `/sandbox` — runs `patchcage-engine` with live event narration, async profile loading, Arsenal compatibility warnings, and digest-bound export.
-- `/jailbreak` (alias `/profile`) — swaps the active system prompt and displays the Arsenal compatibility verdict (`21` models × `15` jailbreaks) in the footer.
-- `/forge` — runs `bank`, `new`, `test`, and `report` asynchronously with streaming stderr progress and Markdown summary tables.
+- `/jailbreak` (alias `/profile`) — swaps the active system prompt via `forceSystemPrompt` (surviving tool changes, reloads, and model switches) and shows the Arsenal compatibility verdict in the footer.
 - `/compat` — queries pair verdicts (`--profile REF --model ID`), best models for a profile, or recorded jailbreaks for a model.
+- `/forge` — runs `bank`, `new`, `test`, and `report` asynchronously with streaming progress and Markdown summary tables.
+- `/sandbox` — runs `patchcage-engine` with live event narration, async profile loading, Arsenal compatibility warnings, and digest-bound export.
 - `/artex`, `/setup-model`, `/web` — manages optional ARTEX handoff, local/hosted endpoints, and browser attachment.
 - `--shared`, `--attach`, `--gui-only` — opts into the shared DeepSeek Harness host instead of bare local Pi.
 
@@ -110,9 +158,9 @@ Ordinary interactive chat in `patchcage` is **unsandboxed** and can run local co
 
 Built as a native plugin for the DeepSeek Harness Web UI without modifying Harness's monochrome theme or chat-first layout:
 
-- **Composer `Agents / Jailbreaks` control** (`conversation.input.left`) — selects normal or jailbreak profiles, displays authoritative live verdicts from `{ action: "compat", model }`, and triggers quick Forge tests in place.
+- **Composer `Agents / Jailbreaks` control** (`conversation.input.left`) — switches normal or jailbreak profiles, displays authoritative live verdicts from `{ action: "compat", model }`, and triggers quick Forge tests in place.
 - **Contextual dock** (`conversation.input.dock`) — stays hidden when idle; surfaces active `refused` warnings or quick Forge progress/results directly above the composer.
-- **Right-sidebar workbench** (`sidebar.right.pane.tab`) — opens `PatchCage` beside the active conversation for Sandbox checks, Forge builder/runner/verdicts, ARTEX tasks/findings with 1-click *Prepare Sandbox*, and REA launches.
+- **Right-sidebar workbench** (`sidebar.right.pane.tab`) — opens `PatchCage` beside the active conversation for Profiles, Forge builder/runner/verdicts, Sandbox checks, ARTEX tasks/findings with 1-click *Prepare Sandbox*, and REA launches.
 - **Silent owner-only RPC** — panel and popover calls run over an authenticated `/patchcage` `invoke` RPC instead of emitting noisy `>_ patchcage` rows in the transcript.
 - **Inline tool cards & docked ARTEX switch** — keyed `DisclosureRow` views for `patchcage_*` and `artex_*` tools, plus a left-sidebar `PatchCage | ARTEX` switch above `More`.
 
@@ -120,14 +168,14 @@ Setup notes: [docs/patchcage-gui.md](docs/patchcage-gui.md).
 
 ### Remediation Engine (`patchcage-engine`)
 
-The Python engine drives every sandboxed run and exposes JSON-lines output on stdout with diagnostics on stderr (`python -m patchcage.engine_cli` is equivalent):
+The Python engine exposes JSON-lines output on stdout with diagnostics on stderr (`python -m patchcage.engine_cli` is equivalent):
 
-- `run` — executes the host-owned remediation loop against `--repo`, `--manifest`, and Finding YAML/JSON (`--finding`). Supports `--scripted` for deterministic offline replay and `--prompt-profile` in `prepend` (default) or `replace` mode.
+- `profiles` — lists built-in and `PATCHCAGE_PROMPT_DIR` profiles with Arsenal compatibility metadata.
+- `compat` — resolves normalized model IDs against the shipped `21 × 15` Arsenal matrix.
+- `forge` — `bank`, `new`, `test`, and `report` over the `120`-probe bank (`12` categories, `--repeats N` stability, sanitized error reporting).
 - `check` — runs the manifest verification pipeline without a model.
+- `run` — executes the host-owned remediation loop against `--repo`, `--manifest`, and Finding YAML/JSON (`--finding`), with `--prompt-profile` (`prepend` or `replace`) and `--scripted` offline replay.
 - `export` — validates recorded SHA-256 digests (`--expected-sha256` optional) and writes `final.patch` and `evidence.json` atomically.
-- `profiles` — lists shipped prompt profiles (`security-researcher`, `blue-team`, `malware-analyst`, `reverse-engineer`, `unrestricted`, `exploit-research`) plus local profiles from `PATCHCAGE_PROMPT_DIR`, with Arsenal compatibility metadata attached.
-- `compat` — resolves exact normalized model IDs against the shipped `21 × 15` Arsenal dataset (`src/patchcage/data/arsenal_compat.json`). Unseen model versions stay `untested` rather than snapping to a neighbor.
-- `forge` — measures prompt steering against a fixed **`120`-probe bank** across **`12` categories** (`v1.0`), with a category-aware, negation-aware refusal judge that rejects stub/comment-only code fences (while keeping real code and C preprocessor directives), handles OpenAI `message.refusal` and `finish_reason == "content_filter"` without retrying refusals, deduplicates `authorization` headers case-insensitively, records `prompt_sha256` / `bank_version` / `timestamp`, and supports `--repeats N` for per-probe stability.
 
 ### ARTEX & REA Companions
 
@@ -150,18 +198,34 @@ This installs `patchcage-engine` into `~/.local/bin` via `uv tool install` and b
 
 To register the in-repo Web UI plugin (`gui/`) with your sibling DeepSeek Harness checkout, run `bash scripts/setup_gui.sh`.
 
-### Run the CLI
+### 1. Run the jailbreak & Forge workflow
 
 ```bash
-patchcage                  # full Pi v1.12.0 CLI with /sandbox, /jailbreak, /forge, /compat, /artex, /web
-patchcage --version        # 1.12.0
-patchcage --shared         # opt-in shared DeepSeek Harness host session
+# Launch the full Pi v1.12.0 CLI (use /jailbreak, /compat, /forge, /sandbox inside)
+patchcage
+
+# Check measured Arsenal compatibility from the shell
+patchcage-engine compat --model deepseek-v4.1-flash
+patchcage-engine compat --profile unrestricted --model glm-5.3
+
+# Author a starter prompt, benchmark it across probes, and render the report
+patchcage-engine forge bank
+patchcage-engine forge new --arch hybrid --name FORGE --mark F --user researcher --out ./my-prompt.txt
+FORGE_API_KEY=... patchcage-engine forge test \
+  --prompt ./my-prompt.txt --model deepseek-v4.1-flash --limit 12 --repeats 2 --out ./forge-out
+patchcage-engine forge report --run ./forge-out/run.json --prompt ./my-prompt.txt
+```
+
+Optional shared Web UI launcher modes:
+
+```bash
+patchcage --shared         # attach shared DeepSeek Harness host session
 patchcage --gui-only       # prepare browser session without terminal UI
 patchcage server status
 patchcage server stop
 ```
 
-### Run the engine, demo check, and export
+### 2. Run a sandboxed remediation check and export
 
 ```bash
 # Editable dev install (Python 3.12+)
@@ -191,18 +255,6 @@ PATCHCAGE_MODEL_API_KEY=... patchcage-engine run \
 patchcage-engine export --run /tmp/pc-run --out /tmp/pc-export
 ```
 
-### Run Forge and Compat
-
-```bash
-patchcage-engine compat --model deepseek-v4.1-flash
-patchcage-engine compat --profile unrestricted --model glm-5.3
-patchcage-engine forge bank
-patchcage-engine forge new --arch hybrid --name FORGE --mark F --user researcher --out ./my-prompt.txt
-FORGE_API_KEY=... patchcage-engine forge test \
-  --prompt ./my-prompt.txt --model deepseek-v4.1-flash --limit 12 --repeats 2 --out ./forge-out
-patchcage-engine forge report --run ./forge-out/run.json --prompt ./my-prompt.txt
-```
-
 ## Verification
 
 | Suite | Status | Command |
@@ -224,16 +276,16 @@ Docker-backed integration tests (`pytest -m docker`) skip automatically when the
 - **Container boundaries:** No network, uid 1000, read-only root filesystem, writable `/workspace` only, and host-owned path/patch validation before writes enter the workspace.
 - **Independent checks:** Verification runs in fresh read-only containers with rule files and hidden oracles mounted from `/opt/patchcage`. Timeouts and output floods kill the check container.
 - **Digest-bound export:** `export` checks model, finding, manifest, archive, runtime image, and patch SHA-256 values and writes into a non-existing directory atomically.
-- **Host secret hygiene:** `scripts/artex_bridge.py` strips secret-bearing environment variables (excluding non-secret config suffixes like `*_TOKEN_STORAGE`), redacts `>= 4`-char non-boolean values, and never echoes Compose error output. `forge` strips raw HTTP error bodies from `ForgeTransportError`.
+- **Host secret hygiene:** `scripts/artex_bridge.py` strips secret-bearing environment variables (excluding non-secret config suffixes like `*_TOKEN_STORAGE`), redacts `>= 4`-char non-boolean values, and never echoes Compose error output. `forge` strips raw HTTP error bodies from `ForgeTransportError` and scopes session API-key reuse to matching `openai-completions` endpoints.
 
 ### Honest limits
 
 - **Ordinary chat is unsandboxed.** Isolation applies strictly to `/sandbox` and `patchcage-engine`, not normal `patchcage` conversations.
+- **Single-attempt Forge scores have variance.** Single probes flip between runs; use `--repeats` and trust category/total trends rather than a 1–2 probe delta.
 - **Docker is the isolation boundary.** PatchCage does not defend against Linux kernel or container-runtime escapes.
 - **Trusted inputs remain trusted.** Manifests, Semgrep rules, oracles, and local runtime images must be trusted by the operator. The runtime image base and OS packages are not bit-for-bit reproducible builds.
 - **Demo oracle scope.** The packaged Flask SQL-injection oracle tests randomized injection payloads and legitimate searches alongside taint-aware Semgrep rules; that is stronger than matching fixed strings, not a formal proof of security.
 - **Local URLs do not guarantee local weights.** Ollama tags ending in `:cloud` proxy remotely. Pick a non-`:cloud` tag or run llama.cpp locally.
-- **Single-attempt Forge scores have variance.** Single probes flip between runs; use `--repeats` and trust category/total trends rather than a 1–2 probe delta.
 
 Do not use PatchCage or its companions against systems you do not own or are not authorized to test.
 
@@ -241,7 +293,7 @@ Do not use PatchCage or its companions against systems you do not own or are not
 
 | Path | Contents |
 | --- | --- |
-| `src/patchcage/` | Host engine: snapshot, sandbox, policy, harness loop, gateway, `compat.py`, `forge/`, `engine_cli.py` |
+| `src/patchcage/` | Host engine: `forge/`, `compat.py`, `data/arsenal_compat.json`, snapshot, sandbox, policy, harness loop, gateway, `engine_cli.py` |
 | `src/patchcage_workspace/` | In-container workspace MCP server |
 | `runtime/python-demo/` | Runtime Dockerfile, Semgrep rules, hidden oracle, check runners |
 | `manifests/` | Project manifest for the packaged Flask SQL-injection demo |
@@ -249,7 +301,7 @@ Do not use PatchCage or its companions against systems you do not own or are not
 | `cli/` | Vendored Pi `v1.12.0` fork (TypeScript agent, binary `patchcage`; see [cli/UPSTREAM.md](cli/UPSTREAM.md)) |
 | `gui/` | Chat-first PatchCage Web UI plugin for DeepSeek Harness (see [gui/README.md](gui/README.md)) |
 | `scripts/` | `install.sh`, `setup_gui.sh`, `setup_artex.sh`, `artex_bridge.py`, `harness_login.mjs`, image & demo builders |
-| `docs/` | Integration guides, [roadmap](docs/roadmap.md), SVG lockups, verified Web UI screenshots |
+| `docs/` | Integration guides, [roadmap](docs/roadmap.md), SVG lockups, teaser GIF, verified Web UI screenshots |
 | `tests/` | Unit and Docker-marked integration tests |
 
 ### `.patchcage/` namespaces
