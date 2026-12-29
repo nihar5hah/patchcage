@@ -25,14 +25,14 @@
 
 <p align="center">
   <img src="../docs/media/webui-chat-dark.png" alt="PatchCage Agents / Jailbreaks composer popover inside DeepSeek Harness" width="49%" />
-  <img src="../docs/media/webui-workbench-dark.png" alt="Docked right-sidebar PatchCage workbench beside an active chat session in dark mode" width="49%" />
+  <img src="../docs/media/webui-workbench-dark.png" alt="Docked right-sidebar PatchCage workbench beside a new chat session in dark mode" width="49%" />
 </p>
 <p align="center">
-  <sub><b>Left:</b> composer <code>Agents / Jailbreaks</code> popover loading profiles silently via owner-only RPC. <b>Right:</b> docked right-sidebar PatchCage tab beside live chat with zero <code>&gt;_ patchcage</code> timeline spam.</sub>
+  <sub><b>Left:</b> composer <code>Agents / Jailbreaks</code> popover loading profiles silently via owner-only RPC. <b>Right:</b> docked right-sidebar PatchCage tab beside the chat with zero <code>&gt;_ patchcage</code> timeline spam.</sub>
 </p>
 
 <p align="center">
-  <img src="../docs/media/webui-workbench-light.png" alt="Docked right-sidebar PatchCage workbench beside an active chat session in light mode" width="84%" />
+  <img src="../docs/media/webui-workbench-light.png" alt="Docked right-sidebar PatchCage workbench beside a new chat session in light mode" width="84%" />
 </p>
 <p align="center">
   <sub>Native DeepSeek Harness light theme with the <code>PatchCage | ARTEX</code> switch docked in the left-sidebar footer above <b>More</b>.</sub>

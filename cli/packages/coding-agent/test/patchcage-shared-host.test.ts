@@ -167,7 +167,7 @@ describe("shared PatchCage host", () => {
 			const f = await fixture();
 			await writeFile(f.file, JSON.stringify(f.host), { mode: 0o600 });
 			let stopped = false;
-			const calls: Array<[number, NodeJS.Signals | 0 | undefined]> = [];
+			const calls: Array<[number, string | number | undefined]> = [];
 			const kill = vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
 				calls.push([pid, signal]);
 				if (pid === -process.pid) {

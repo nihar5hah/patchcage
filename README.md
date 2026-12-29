@@ -33,15 +33,15 @@
 
 <p align="center">
   <img src="docs/media/webui-chat-dark.png" alt="PatchCage chat-first Web UI with composer jailbreak and profile popover" width="49%">
-  <img src="docs/media/webui-workbench-dark.png" alt="PatchCage right-sidebar workbench beside active chat in dark mode" width="49%">
+  <img src="docs/media/webui-workbench-dark.png" alt="PatchCage right-sidebar workbench beside a new chat in dark mode" width="49%">
 </p>
 
 <p align="center">
-  <sub>Left: chat-first composer <em>Agents / Jailbreaks</em> popover backed by silent owner-only RPC. Right: docked right-sidebar PatchCage workbench beside an active session.</sub>
+  <sub>Left: chat-first composer <em>Agents / Jailbreaks</em> popover backed by silent owner-only RPC. Right: docked right-sidebar PatchCage workbench beside a new session.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/media/webui-workbench-light.png" alt="PatchCage right-sidebar workbench beside active chat in light mode" width="84%">
+  <img src="docs/media/webui-workbench-light.png" alt="PatchCage right-sidebar workbench beside a new chat in light mode" width="84%">
 </p>
 
 <p align="center">

@@ -29,7 +29,12 @@ jobs:
           cache: npm
           cache-dependency-path: cli/package-lock.json
       - run: npm ci --ignore-scripts
-      - run: npm run hydrate:model-data
+      # The pinned model list, by its checksum. The live one changes under the type tests.
+      - run: |
+          revision=$(jq -r .revision nix/model-catalog.json)
+          curl -fsSL --retry 5 --retry-all-errors "https://pi.dev/api/models/revisions/$revision?types=chat,image,classifier" -o "$RUNNER_TEMP/models.json"
+          echo "${revision#sha256-}  $RUNNER_TEMP/models.json" | sha256sum -c -
+          node packages/ai/scripts/hydrate-model-catalog.ts "$RUNNER_TEMP/models.json"
       - run: npm run build:offline
       - run: npm run check
       - run: node ../../node_modules/vitest/vitest.mjs run test/patchcage-agent-mode.test.ts test/patchcage-sandbox.test.ts test/args.test.ts

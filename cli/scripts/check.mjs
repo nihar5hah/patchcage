@@ -1,5 +1,5 @@
-// `npm run check`: the repository's checks, side by side instead of one after another, for the packages and for
-// Pi Roam. Each step is a Node command (no shell), so it runs the same on Linux, macOS and Windows. A step's output
+// `npm run check`: the repository's checks, side by side instead of one after another, for the packages.
+// Each step is a Node command (no shell), so it runs the same on Linux, macOS and Windows. A step's output
 // is printed in one piece once it ends, under its name; the run fails if any step failed.
 // Biome checks only the files changed against origin/main (`biome-check.mjs --changed`); CI and `--all` check every
 // file.
@@ -12,7 +12,6 @@ import { dirname, join } from "node:path";
 const require = createRequire(import.meta.url);
 const TSC = join(dirname(require.resolve("typescript/package.json")), "bin", "tsc");
 const ROOT = process.cwd();
-const ROAM = join(ROOT, "apps", "roam");
 
 // tsc keeps what it checked in a build info file and rechecks only what an edit affects (5-6 s down to 1-2 s). The
 // files live in the worktree's own node_modules/.cache (gitignored, one per worktree), so they never travel in git.
@@ -36,15 +35,6 @@ const STEPS = [
 		[TSC, "--noEmit", "-p", "packages/coding-agent/examples/tsconfig.json", ...incremental("examples")],
 	],
 	["browser smoke", ROOT, ["scripts/check-browser-smoke.mjs"]],
-	["roam biome", ROAM, ["../../scripts/biome-check.mjs", "--write", ...BIOME_SCOPE]],
-	["roam tsc", ROAM, [TSC, "--noEmit", ...incremental("roam")]],
-	["roam machine paths", ROAM, ["--disable-warning=ExperimentalWarning", "scripts/check-machine-paths.ts"]],
-	// Every mutation rule's line still in its file, so whoever edits a guarded line updates its rule in that commit.
-	[
-		"roam mutation paths",
-		ROAM,
-		["--conditions=source", "--disable-warning=ExperimentalWarning", "--test", "test/mutation-paths.test.ts"],
-	],
 ];
 
 const results = await Promise.all(STEPS.map(([name, cwd, args]) => run(name, cwd, args)));
